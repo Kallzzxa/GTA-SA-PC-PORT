@@ -8,8 +8,9 @@
   small swap button beside the camera button.
 - Tapping the radar opens the Start/pause menu, exactly like the pause button. Dragging
   from the radar is still the analog stick. Waypoints are set on the map screen (MARK).
-- HUD restyled toward GTA SA mobile: a big round radar in the bottom-left corner, the
-  weapon icon in a dark box with its ammo, clock, armour/health bars, money and wanted
-  stars top-right. HUD size in the launcher still applies (130% default).
+- HUD is back to the upstream 1.0.6 layout and proportions (wide oval radar bottom-left,
+  compact fist/clock/bars/money/stars cluster top-right) while the world stays true
+  fullscreen. HUD size in the launcher still applies around those proportions
+  (130% = upstream size).
 - Menus keep arrows + OK/BACK + pause, restyled minimal. Conversation yes/no buttons
   appear only while a conversation asks.

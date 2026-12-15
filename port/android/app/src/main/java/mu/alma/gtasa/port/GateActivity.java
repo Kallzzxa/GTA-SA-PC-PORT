@@ -348,8 +348,8 @@ public class GateActivity extends Activity {
         frameLimitNote.setPadding(0, dp(2), 0, dp(4));
         root.addView(frameLimitNote);
 
-        // the HUD keeps its proportions on wide panels (1.0.7), which shrank it beside
-        // the old stretched look; this grows it back uniformly, radar still round
+        // the HUD keeps the upstream layout; this grows or shrinks it around those
+        // proportions (130% is the upstream size itself)
         hudScaleSpinner = new Spinner(this);
         ArrayAdapter<String> hudScaleAdapter = new ArrayAdapter<String>(this,
                 android.R.layout.simple_spinner_item,

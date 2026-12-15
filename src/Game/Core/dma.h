@@ -83,16 +83,14 @@ typedef intptr_t s_native;
 #define DEFAULT_HUD_WIDTH 640.0f
 #define DEFAULT_HUD_HEIGHT 448.0f
 #if defined(__ANDROID__)
-// the HUD is written for 640x448; scaling x by the width and y by the height stretches
-// every element sideways on a 20:9 panel (the radar came out an oval). Both axes take
-// the height's scale, so shapes keep their proportions; left-anchored places measure
-// from the left edge and HUD_RIGHT_X from the right, as before. PortHudScale (the
-// launcher's HUD size, osw_linux.cpp) then grows both axes together: at 1.0 the HUD
-// is the height's scale alone, which reads small beside the old stretched widths
-// (2400/640 = 3.75 against 1080/448 = 2.41), so the launcher defaults to 1.30
+// the HUD keeps the upstream layout on wide panels: x scales by the width and y by the
+// height, exactly as 1.0.6 drew it (wide oval radar, compact top-right cluster), while
+// the world itself renders at the panel's true aspect. PortHudScale (the launcher's HUD
+// size, osw_linux.cpp) grows both axes together around that layout: its 1.30 default is
+// the upstream proportions themselves, so the factor here is PortHudScale()/1.30
 float PortHudScale();
-#define HUD_MULT_X ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT * PortHudScale())
-#define HUD_MULT_Y ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT * PortHudScale())
+#define HUD_MULT_X ((float)RsGlobal.screenWidth / DEFAULT_HUD_WIDTH * (PortHudScale() / 1.30f))
+#define HUD_MULT_Y ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT * (PortHudScale() / 1.30f))
 #else
 #define HUD_MULT_X ((float)RsGlobal.screenWidth / DEFAULT_HUD_WIDTH)
 #define HUD_MULT_Y ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT)
@@ -101,10 +99,9 @@ float PortHudScale();
 #define SCALE_HUD_Y(y) ((y) * HUD_MULT_Y)
 #if defined(__ANDROID__)
 // a place in the scripts' 640-wide design coordinates (DISPLAY_TEXT, SET_MESSAGE_FORMATTING): the design
-// canvas is 640 * HUD_MULT_X pixels wide, narrower than a 20:9 panel at the proportional scale, so it is
-// centred on the screen and the place measured inside it. Scaling from the left edge alone put a centred
-// caption (x = 320) at 320 * 3.13 = 1003 of 2400, and DrawScriptText's right-edge form at 1397; centred,
-// 320 lands on screenWidth / 2 at every HUD size
+// canvas is 640 * HUD_MULT_X pixels wide and is centred on the screen, the place measured inside it. At
+// the default HUD size the canvas is the whole panel (640 * 2400/640 = 2400), and at other sizes the
+// centring keeps a centred caption (x = 320) on screenWidth / 2
 #define HUD_DESIGN_X(x) ((SCREEN_WIDTH - DEFAULT_HUD_WIDTH * HUD_MULT_X) * 0.5f + (x) * HUD_MULT_X)
 #else
 #define HUD_DESIGN_X(x) (x) * HUD_MULT_X
@@ -141,39 +138,6 @@ float PortHudScale();
 // x's measured from the screen's right edge. Android's HUD is the touch widgets', which lay out on their own, so it has
 // these and uses none. Player 1's armour, breath and health bars are BAR_HEIGHT apart plus a gap of 5, then 6;
 // player 2's, below them in a co-op game, have gaps of 6 and 6.
-#if defined(__ANDROID__)
-// the mobile player info: the weapon icon in its box top-right, the clock beside it,
-// armour/health bars under the clock, money below, wanted stars under that, inset from
-// the right edge as in GTA SA mobile's HUD
-#define HUD_PLAYERINFO_RIGHT_MARGIN 26.0f
-#define HUD_PLAYERINFO_CLOCK_Y 18.0f
-#define HUD_PLAYERINFO_MONEY_Y 100.0f
-#define HUD_PLAYERINFO_NUMBERS_SCALE_X 0.55f
-#define HUD_PLAYERINFO_NUMBERS_SCALE_Y 1.1f
-#define HUD_PLAYERINFO_BAR_HEIGHT 11.0f
-#define HUD_PLAYERINFO_ARMOUR_X 94.0f
-#define HUD_PLAYERINFO_ARMOUR_Y 46.0f
-#define HUD_PLAYERINFO_BREATH_X 94.0f
-#define HUD_PLAYERINFO_BREATH_Y (HUD_PLAYERINFO_ARMOUR_Y + HUD_PLAYERINFO_BAR_HEIGHT + 5.0f)
-#define HUD_PLAYERINFO_HEALTH_X 141.0f
-#define HUD_PLAYERINFO_HEALTH_Y (HUD_PLAYERINFO_BREATH_Y + HUD_PLAYERINFO_BAR_HEIGHT + 6.0f)
-#define HUD_PLAYERINFO_HEALTH_BAR_WIDTH 109.0f
-#define HUD_PLAYERINFO_ARMOUR_BAR_WIDTH 62.0f
-#define HUD_PLAYERINFO_BREATH_BAR_WIDTH 62.0f
-#define HUD_PLAYERINFO_WEAPON_Y 16.0f
-#define HUD_PLAYERINFO_WEAPON_ICON_WIDTH 54.0f
-#define HUD_PLAYERINFO_WEAPON_ICON_HEIGHT 64.0f
-#define HUD_PLAYERINFO_AMMO_Y_OFFSET 50.0f
-#define HUD_PLAYERINFO_PLAYER2_ARMOUR_Y 164.0f
-#define HUD_PLAYERINFO_PLAYER2_BREATH_Y (HUD_PLAYERINFO_PLAYER2_ARMOUR_Y + HUD_PLAYERINFO_BAR_HEIGHT + 6.0f)
-#define HUD_PLAYERINFO_PLAYER2_HEALTH_Y (HUD_PLAYERINFO_PLAYER2_BREATH_Y + HUD_PLAYERINFO_BAR_HEIGHT + 6.0f)
-#define HUD_PLAYERINFO_PLAYER2_WEAPON_Y 138.0f
-#define HUD_PLAYERINFO_PLAYER2_WEAPON_X_OFFSET 111.0f
-#define HUD_PLAYERINFO_WANTED_X 24.0f
-#define HUD_PLAYERINFO_WANTED_Y 128.0f
-#define HUD_PLAYERINFO_WANTED_STAR_SPACING 18.0f
-#define HUD_PLAYERINFO_WANTED_SCALE_X 0.605f
-#else
 #define HUD_PLAYERINFO_RIGHT_MARGIN 32.0f  // the clock's, the money's and the weapon icon's right edge
 #define HUD_PLAYERINFO_CLOCK_Y 22.0f
 #define HUD_PLAYERINFO_MONEY_Y 89.0f
@@ -203,5 +167,4 @@ float PortHudScale();
 #define HUD_PLAYERINFO_WANTED_Y 114.0f
 #define HUD_PLAYERINFO_WANTED_STAR_SPACING 18.0f
 #define HUD_PLAYERINFO_WANTED_SCALE_X 0.605f
-#endif
 #define HUD_PLAYERINFO_WANTED_SCALE_Y 1.21f

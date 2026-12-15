@@ -201,7 +201,7 @@ public class TouchControlsView extends View implements Runnable {
         // swap weapons: a small button by the camera, and the HUD weapon icon itself is a
         // tap zone (invisible, top-right), as on mobile
         foot(add("SWAP", -1, AXIS_TRIGGER_RIGHT, 0, 0.875f, 0.475f, 0.040f, ICON_SWAP, false));
-        Control weaponTap = foot(add("WEAPON", -1, AXIS_TRIGGER_RIGHT, 0, 0.815f, 0.125f,
+        Control weaponTap = foot(add("WEAPON", -1, AXIS_TRIGGER_RIGHT, 0, 0.813f, 0.110f,
                 0.080f, ICON_NONE, false));
         weaponTap.invisible = true;
 
@@ -486,15 +486,16 @@ public class TouchControlsView extends View implements Runnable {
         }
     }
 
-    // The radar disc, mirroring the native HUD (Radar.h's Android layout: left 18,
-    // top-from-bottom 140, 124x124 design units at the launcher's HUD size).
+    // The radar oval, mirroring the native HUD (Radar.h: left 40, top-from-bottom 104,
+    // 94x76 design units; x scales by width, y by height, HUD size around its 1.30 default).
     private boolean onRadar(float x, float y) {
-        float mult = getHeight() / 448f * hudScale;
-        float cx = (18f + 62f) * mult;
-        float cy = getHeight() - (140f - 62f) * mult;
-        float rx = 62f * mult;
-        float dx = (x - cx) / rx;
-        float dy = (y - cy) / rx;
+        float factor = hudScale / 1.30f;
+        float multX = getWidth() / 640f * factor;
+        float multY = getHeight() / 448f * factor;
+        float cx = (40f + 47f) * multX;
+        float cy = getHeight() - (104f - 38f) * multY;
+        float dx = (x - cx) / (47f * multX);
+        float dy = (y - cy) / (38f * multY);
         return dx * dx + dy * dy <= 1f;
     }
 
