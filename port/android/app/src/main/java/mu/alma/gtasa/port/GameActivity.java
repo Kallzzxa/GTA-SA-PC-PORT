@@ -66,7 +66,8 @@ public class GameActivity extends SDLActivity {
                     prefs.getInt(LauncherSettings.KEY_CONTROL_OPACITY, 55) / 100f,
                     prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100) / 100f,
                     prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_X, false),
-                    prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false));
+                    prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false),
+                    hudScale(prefs));
             mLayout.addView(controls,
                     new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
@@ -97,6 +98,15 @@ public class GameActivity extends SDLActivity {
             params.topMargin = (int) (6 * density);
             fpsView.setGravity(Gravity.START);
             mLayout.addView(fpsView, params);
+        }
+    }
+
+    /** The launcher's HUD size as a scale, for the overlay's radar tap bounds. */
+    private static float hudScale(SharedPreferences prefs) {
+        try {
+            return Float.parseFloat(prefs.getString(LauncherSettings.KEY_HUD_SCALE, "1.30"));
+        } catch (NumberFormatException e) {
+            return 1.30f;
         }
     }
 

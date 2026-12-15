@@ -110,9 +110,16 @@ typedef enum
 // DrawRadar's frames: the aviation radar's square, inside the radar by this much; the altimeter left of the radar (its
 // bar's and its thumb's edges, from RADAR_LEFT) and its scale's two ranges, in metres; the disc's border
 #define HUD_AVIATION_RADAR_INSET 18.0f  // real name unknown
+#if defined(__ANDROID__)
+// the mobile radar sits nearer the corner, so the altimeter hugs it tighter
+#define HUD_ALTIMETER_LEFT 14.0f
+#define HUD_ALTIMETER_RIGHT 4.0f
+#define HUD_ALTIMETER_THUMB_LEFT 16.0f
+#else
 #define HUD_ALTIMETER_LEFT 20.0f  // real name unknown
 #define HUD_ALTIMETER_RIGHT 10.0f  // real name unknown
 #define HUD_ALTIMETER_THUMB_LEFT 25.0f  // real name unknown
+#endif
 #define HUD_ALTIMETER_THUMB_RIGHT 5.0f  // real name unknown: in pixels, unscaled
 #define HUD_ALTIMETER_LOW_RANGE 200.0f  // real name unknown
 #define HUD_ALTIMETER_HIGH_RANGE 950.0f  // real name unknown

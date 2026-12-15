@@ -2043,6 +2043,15 @@ void CHud::DrawWeaponIcon(CPed *pPed, Int32 x, Int32 y, float fAlpha)
 {
     RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
 
+#if defined(__ANDROID__)
+    // the mobile HUD's dark box behind the weapon icon and its ammo count
+    RwRenderStateSet(rwRENDERSTATETEXTURERASTER, NULL);
+    CSprite2d::DrawRect(CRect(x - SCALE_HUD_X(4.0f), y - SCALE_HUD_Y(3.0f),
+                              x + SCALE_HUD_X(HUD_PLAYERINFO_WEAPON_ICON_WIDTH) + SCALE_HUD_X(4.0f),
+                              y + SCALE_HUD_Y(HUD_PLAYERINFO_WEAPON_ICON_HEIGHT) + SCALE_HUD_Y(14.0f)),
+                        CRGBA(0, 0, 0, (UInt8)(fAlpha * 0.55f)));
+#endif
+
     CWeaponInfo *pWeaponInfo = CWeaponInfo::GetWeaponInfo(pPed->GetWeapon()->GetWeaponType(), WEAPONSKILL_STD);
 
     if (pWeaponInfo->m_modelId > 0)

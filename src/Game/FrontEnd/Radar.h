@@ -19,10 +19,19 @@
 
 // the radar's place on the 640 x 448 screen that SCALE_HUD_X and SCALE_HUD_Y scale from: its left edge, its top
 // as a distance up from the screen's bottom, and its size. Real names unknown: Android's radar is the touch widget's
+#if defined(__ANDROID__)
+// the mobile radar: a big round disc in the bottom-left corner (124 design units square,
+// so it stays round at the proportional HUD scale; 389 px across at 2400x1080, HUD 130%)
+#define RADAR_LEFT 18.0f
+#define RADAR_TOP_FROM_BOTTOM 140.0f
+#define RADAR_WIDTH 124.0f
+#define RADAR_HEIGHT 124.0f
+#else
 #define RADAR_LEFT 40.0f  // real name unknown
 #define RADAR_TOP_FROM_BOTTOM 104.0f  // real name unknown
 #define RADAR_WIDTH 94.0f  // real name unknown
 #define RADAR_HEIGHT 76.0f  // real name unknown
+#endif
 
 // CRadar::m_radarRange, in world units: on foot, zooming out with the vehicle's speed (or a plane's height / 200) from
 // RADAR_ZOOM_OUT_START to RADAR_ZOOM_OUT_END, and the frontend map's. Real names unknown: Android has the literals

@@ -21,32 +21,34 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The on-screen PlayStation pad, drawn over SDL's surface.
+ * GTA San Andreas Mobile-style touch widgets, drawn over SDL's surface.
  *
  * The port attaches a virtual SDL game controller at start ("Phone Controls"), so GTA San
  * Andreas runs in its console (joypad) mode even with no controller in the phone. This view
- * feeds that controller:
+ * feeds that controller with the mobile widget set (the roles of Almamu/gtasa-android-
+ * matching's TouchInterface widgets), drawn as clean vector icons in soft translucent
+ * circles, as on mobile:
  *
- *  - the left stick is the pad's left stick (analog movement; the value is scaled by where
- *    the thumb is, so a small push walks and a full push sprints),
- *  - the right stick is the pad's right stick: the camera turns while it is held off centre,
- *    exactly as on a PlayStation,
- *  - the face buttons are the PlayStation diamond: Triangle (jump / handbrake), Circle
- *    (enter / exit a vehicle), Cross (fire / accelerate) and Square (sprint / brake),
- *  - L1/R1 and L2/R2 sit where a DualShock's shoulders do: L2/R2 cycle weapons on foot and
- *    look left/right in a vehicle, R1 aims or pulls the handbrake, L1 answers the phone or
- *    fires the alternate weapon,
- *  - Start pauses, Select changes the camera, L3 ducks or sounds the horn, R3 looks behind.
+ *  - the left analog stick is unchanged: it appears where the thumb lands and its value is
+ *    scaled by the push, so a small push walks and a full push sprints,
+ *  - on foot, right side: a big fist (attack/fire), a running man (sprint), jump, enter-car,
+ *    a crosshair (aim), a camera (change camera) and a swap-weapons button on the right
+ *    edge; tapping the HUD weapon icon top-right also swaps weapons, as on mobile; a small
+ *    crouch button sits above aim,
+ *  - in a vehicle: gas and brake pedals, handbrake, exit-car, horn, fire, camera and
+ *    look-left/look-right on the edges,
+ *  - tapping the radar opens the Start/pause menu, exactly the Start button's handler, as
+ *    on mobile (a drag is still the stick; only a short still tap counts),
+ *  - the camera is a drag anywhere in the right half of the screen,
+ *  - menus keep arrows + OK/BACK + pause, restyled minimal; the CHEATS pill stays.
  *
- * The game's own Controller Setup menu therefore works, and the pad changes only its labels
- * between foot and vehicle. In a menu the overlay sends the arrow keys and Enter/Escape that
- * the PC front-end already understands, so navigation is the same as before.
- *
- * The pad follows the game: in a vehicle Cross accelerates, Square brakes, Triangle pulls the
- * handbrake, Circle exits and R1 is the handbrake, while L2/R2 look sideways. In a menu the
- * shoulder and stick buttons disappear so a stray tap can't press a game control. A new
- * touch, a lost pointer, the activity pausing, losing focus or being hidden all release every
- * button and centre every stick, so a missed ACTION_UP can't leave CJ walking.
+ * Button semantics are the pad's, unchanged from the old PlayStation overlay (the game's
+ * default joypad configuration): Cross (PAD_A) fires, Square (PAD_X) sprints/accelerates,
+ * Triangle (PAD_Y) jumps/brakes, Circle (PAD_B) enters and exits, R1 (right shoulder)
+ * aims/handbrakes, L2/R2 (triggers) cycle weapons and look left/right, Select (PAD_BACK)
+ * changes the camera, Start pauses (Escape), L3 (left stick) ducks/honks. Only the labels,
+ * icons and layout changed. A lost pointer, pausing, losing focus or being hidden releases
+ * every button and centres every stick, so a missed ACTION_UP can't leave CJ walking.
  */
 public class TouchControlsView extends View implements Runnable {
 
@@ -66,16 +68,14 @@ public class TouchControlsView extends View implements Runnable {
     private static final int TRIGGER_RELEASED = -32768;
     private static final int TRIGGER_PRESSED = 32767;
 
-    // the PlayStation symbols drawn inside the face buttons, and the D-pad's arrows
-    private static final int SYMBOL_NONE = 0, SYMBOL_TRIANGLE = 1, SYMBOL_CIRCLE = 2,
-            SYMBOL_CROSS = 3, SYMBOL_SQUARE = 4, SYMBOL_UP = 5, SYMBOL_RIGHT = 6,
-            SYMBOL_DOWN = 7, SYMBOL_LEFT = 8;
+    // the mobile widget icons, drawn vectorially in drawIcon
+    private static final int ICON_NONE = 0, ICON_FIST = 1, ICON_RUN = 2, ICON_JUMP = 3,
+            ICON_CAR = 4, ICON_CAMERA = 5, ICON_AIM = 6, ICON_CROUCH = 7, ICON_SWAP = 8,
+            ICON_GAS = 9, ICON_BRAKE = 10, ICON_HANDBRAKE = 11, ICON_HORN = 12,
+            ICON_LOOK_LEFT = 13, ICON_LOOK_RIGHT = 14, ICON_PAUSE = 15, ICON_CHECK = 16,
+            ICON_XMARK = 17, ICON_BACK = 18, ICON_UP = 19, ICON_RIGHT = 20, ICON_DOWN = 21,
+            ICON_LEFT = 22;
 
-    // what the game's default pad configuration makes of each (ControllerConfig.cpp's
-    // InitDefaultControlConfigJoyPad): Cross fires, Square sprints/accelerates, Triangle
-    // jumps/brakes, Circle enters and exits, R1 aims/handbrakes, L2 and R2 cycle weapons and
-    // look left and right, Select changes the camera, Start pauses, L3 ducks/honks and R3
-    // looks behind.
     private static final float STICK_DEAD = 0.30f;   // the game's own pad dead zone
     private static final float MENU_ON = 0.34f;
     private static final float MENU_OFF = 0.22f;
@@ -90,17 +90,18 @@ public class TouchControlsView extends View implements Runnable {
 
     private static final class Control {
         final String label;
-        String menuLabel;          // what the front-end calls it, or null for the same label
         final int padButton;       // -1 for a trigger axis
         final int triggerAxis;     // -1 for a button
         final int menuKey;         // 0: not used in the front-end
         final float nx, ny, nr;    // position and radius, as fractions of the screen
-        final int symbol;          // a PlayStation face symbol, or SYMBOL_NONE
-        final boolean pill;        // shoulders and Start/Select are rounded bars
+        final int icon;
+        final boolean pill;        // pause and CHEATS are rounded bars
 
         boolean showInVehicle = true;
         boolean showOnFoot = true;
         boolean showInMenu = false;
+        boolean conversationOnly = false;  // the yes/no buttons
+        boolean invisible = false;         // the weapon-icon tap zone: hit, never drawn
         boolean alwaysKey = false;  // a front-end key in play too (the pause button)
         boolean opensCheats = false;  // the CHEATS pill: opens the cheat panel, presses nothing
 
@@ -109,7 +110,7 @@ public class TouchControlsView extends View implements Runnable {
         boolean pressed;
 
         Control(String label, int padButton, int triggerAxis, int menuKey, float nx, float ny, float nr,
-                int symbol, boolean pill) {
+                int icon, boolean pill) {
             this.label = label;
             this.padButton = padButton;
             this.triggerAxis = triggerAxis;
@@ -117,16 +118,14 @@ public class TouchControlsView extends View implements Runnable {
             this.nx = nx;
             this.ny = ny;
             this.nr = nr;
-            this.symbol = symbol;
+            this.icon = icon;
             this.pill = pill;
         }
 
-        boolean visible(boolean inVehicle, boolean frontend) {
+        boolean visible(boolean inVehicle, boolean frontend, boolean conversation) {
+            if (conversationOnly)
+                return conversation && !frontend;
             return frontend ? showInMenu : (inVehicle ? showInVehicle : showOnFoot);
-        }
-
-        String label(boolean frontend) {
-            return frontend && menuLabel != null ? menuLabel : label;
         }
     }
 
@@ -135,13 +134,15 @@ public class TouchControlsView extends View implements Runnable {
     private final float lookSensitivity;
     private final boolean invertLookX;
     private final boolean invertLookY;
+    private final float hudScale;   // the launcher's HUD size, for the radar tap bounds
 
     private final List<Control> controls = new ArrayList<Control>();
+    private Control startControl;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint symbolPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path symbolPath = new Path();
+    private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path iconPath = new Path();
     private final RectF pillRect = new RectF();
 
     // the left stick: it appears where the thumb lands, inside the screen
@@ -156,8 +157,6 @@ public class TouchControlsView extends View implements Runnable {
     // over the view. The distance dragged each frame is sent to the game as relative
     // mouse motion, the way the PC's mouse turns the third-person camera.
     private float lookLastX, lookLastY, lookAccX, lookAccY;
-    // the fraction of a mouse count left over from the last frame, so a slow drag
-    // still adds up to whole counts instead of being rounded away
     private float mouseRemX, mouseRemY;
     private int lookPointer = -1;
     private int rightAxisX, rightAxisY;
@@ -168,86 +167,108 @@ public class TouchControlsView extends View implements Runnable {
     private boolean inVehicle;
     private boolean frontend;
     private boolean mapScreen;
-    // a conversation is waiting for a yes/no answer (the pad's D-pad right/left)
     private boolean conversation;
 
-    // a tap that may be the minimap's waypoint: where it landed and when
+    // a tap that may be the radar's: where it landed and when
     private int tapPointer = -1;
     private float tapDownX, tapDownY;
     private long tapDownTime;
 
     /** Drawn on the overlay so a screenshot tells this build from an older one. */
-    private static final String BUILD_TAG = "PS PAD 1.0.9";
+    private static final String BUILD_TAG = "MOBILE PAD 1.1.0";
 
     public TouchControlsView(Context context, float scale, float opacity, float lookSensitivity,
-                             boolean invertLookX, boolean invertLookY) {
+                             boolean invertLookX, boolean invertLookY, float hudScale) {
         super(context);
         this.scale = scale;
         this.opacity = opacity;
         this.lookSensitivity = lookSensitivity;
         this.invertLookX = invertLookX;
         this.invertLookY = invertLookY;
+        this.hudScale = hudScale > 0f ? hudScale : 1.30f;
 
         setClickable(true);
         setFocusable(false);
 
-        // the face buttons, bottom right, in the PlayStation diamond. Their position is set in
-        // onSizeChanged so the four stay an even diamond on every screen shape.
-        Control cross = add("CROSS", PAD_A, -1, KeyEvent.KEYCODE_ENTER, 0f, 0f, 0.070f,
-                SYMBOL_CROSS, false);
-        cross.showInMenu = true;
-        cross.menuLabel = "OK";
-        Control circle = add("CIRCLE", PAD_B, -1, KeyEvent.KEYCODE_ESCAPE, 0f, 0f, 0.060f,
-                SYMBOL_CIRCLE, false);
-        circle.showInMenu = true;
-        circle.menuLabel = "BACK";
-        add("SQUARE", PAD_X, -1, 0, 0f, 0f, 0.060f, SYMBOL_SQUARE, false);
-        add("TRIANGLE", PAD_Y, -1, 0, 0f, 0f, 0.060f, SYMBOL_TRIANGLE, false);
+        // ---- on foot, the mobile cluster on the right ----
+        foot(add("ATTACK", PAD_A, -1, 0, 0.925f, 0.800f, 0.085f, ICON_FIST, false));
+        foot(add("SPRINT", PAD_X, -1, 0, 0.820f, 0.665f, 0.068f, ICON_RUN, false));
+        foot(add("JUMP", PAD_Y, -1, 0, 0.925f, 0.595f, 0.062f, ICON_JUMP, false));
+        foot(add("ENTER", PAD_B, -1, 0, 0.820f, 0.865f, 0.062f, ICON_CAR, false));
+        foot(add("AIM", PAD_RIGHT_SHOULDER, -1, 0, 0.730f, 0.800f, 0.055f, ICON_AIM, false));
+        foot(add("CROUCH", PAD_LEFT_STICK, -1, 0, 0.730f, 0.625f, 0.045f, ICON_CROUCH, false));
+        foot(add("CAMERA", PAD_BACK, -1, 0, 0.962f, 0.455f, 0.042f, ICON_CAMERA, false));
+        // swap weapons: a small button by the camera, and the HUD weapon icon itself is a
+        // tap zone (invisible, top-right), as on mobile
+        foot(add("SWAP", -1, AXIS_TRIGGER_RIGHT, 0, 0.875f, 0.475f, 0.040f, ICON_SWAP, false));
+        Control weaponTap = foot(add("WEAPON", -1, AXIS_TRIGGER_RIGHT, 0, 0.815f, 0.125f,
+                0.080f, ICON_NONE, false));
+        weaponTap.invisible = true;
 
-        // shoulders and triggers, at the top corners where index fingers rest: L1/R1 are
-        // the upper bumpers, L2/R2 the triggers below them, as on a DualShock
-        add("L1", PAD_LEFT_SHOULDER, -1, 0, 0.075f, 0.105f, 0.040f, SYMBOL_NONE, true);
-        add("L2", -1, AXIS_TRIGGER_LEFT, 0, 0.075f, 0.220f, 0.040f, SYMBOL_NONE, true);
-        add("R2", -1, AXIS_TRIGGER_RIGHT, 0, 0.925f, 0.220f, 0.040f, SYMBOL_NONE, true);
-        add("R1", PAD_RIGHT_SHOULDER, -1, 0, 0.925f, 0.105f, 0.040f, SYMBOL_NONE, true);
+        // ---- in a vehicle, the mobile driving set ----
+        vehicle(add("GAS", PAD_X, -1, 0, 0.925f, 0.780f, 0.085f, ICON_GAS, false));
+        vehicle(add("BRAKE", PAD_Y, -1, 0, 0.820f, 0.865f, 0.068f, ICON_BRAKE, false));
+        vehicle(add("HANDBRAKE", PAD_RIGHT_SHOULDER, -1, 0, 0.820f, 0.645f, 0.060f,
+                ICON_HANDBRAKE, false));
+        vehicle(add("EXIT", PAD_B, -1, 0, 0.730f, 0.800f, 0.058f, ICON_CAR, false));
+        vehicle(add("HORN", PAD_LEFT_STICK, -1, 0, 0.730f, 0.625f, 0.050f, ICON_HORN, false));
+        vehicle(add("FIRE", PAD_A, -1, 0, 0.925f, 0.575f, 0.052f, ICON_AIM, false));
+        vehicle(add("CAMERA", PAD_BACK, -1, 0, 0.962f, 0.455f, 0.042f, ICON_CAMERA, false));
+        vehicle(add("LOOKL", -1, AXIS_TRIGGER_LEFT, 0, 0.048f, 0.500f, 0.045f,
+                ICON_LOOK_LEFT, false));
+        vehicle(add("LOOKR", -1, AXIS_TRIGGER_RIGHT, 0, 0.875f, 0.475f, 0.040f,
+                ICON_LOOK_RIGHT, false));
 
-        // Select and Start, in the middle, as on the pad
-        add("SELECT", PAD_BACK, -1, 0, 0.455f, 0.085f, 0.034f, SYMBOL_NONE, true);
-        Control start = add("START", PAD_START, -1, KeyEvent.KEYCODE_ESCAPE, 0.545f, 0.085f,
-                0.034f, SYMBOL_NONE, true);
-        start.showInMenu = true;
-        start.alwaysKey = true;
-        start.menuLabel = "PAUSE";
+        // ---- conversation yes/no (the pad's D-pad right/left), only while asked ----
+        Control yes = add("YES", PAD_DPAD_RIGHT, -1, 0, 0.600f, 0.850f, 0.055f, ICON_CHECK, false);
+        yes.conversationOnly = true;
+        yes.showOnFoot = yes.showInVehicle = false;
+        Control no = add("NO", PAD_DPAD_LEFT, -1, 0, 0.485f, 0.850f, 0.055f, ICON_XMARK, false);
+        no.conversationOnly = true;
+        no.showOnFoot = no.showInVehicle = false;
 
-        // The D-pad is what the PC game uses for conversations (right = yes, left = no),
-        // group commands, and its front-end. It also gives the menus touch navigation.
-        Control dup = add("UP", PAD_DPAD_UP, -1, KeyEvent.KEYCODE_DPAD_UP, 0f, 0f, 0.050f,
-                SYMBOL_UP, false);
-        Control dright = add("RIGHT", PAD_DPAD_RIGHT, -1, KeyEvent.KEYCODE_DPAD_RIGHT, 0f, 0f, 0.050f,
-                SYMBOL_RIGHT, false);
-        Control ddown = add("DOWN", PAD_DPAD_DOWN, -1, KeyEvent.KEYCODE_DPAD_DOWN, 0f, 0f, 0.050f,
-                SYMBOL_DOWN, false);
-        Control dleft = add("LEFT", PAD_DPAD_LEFT, -1, KeyEvent.KEYCODE_DPAD_LEFT, 0f, 0f, 0.050f,
-                SYMBOL_LEFT, false);
-        dup.showInMenu = dright.showInMenu = ddown.showInMenu = dleft.showInMenu = true;
+        // ---- menus: arrows, OK, BACK (MARK on the map), pause ----
+        menu(add("OK", PAD_A, -1, KeyEvent.KEYCODE_ENTER, 0.925f, 0.800f, 0.070f, ICON_CHECK, false));
+        menu(add("BACK", PAD_B, -1, KeyEvent.KEYCODE_ESCAPE, 0.820f, 0.865f, 0.060f, ICON_BACK, false));
+        menu(add("UP", PAD_DPAD_UP, -1, KeyEvent.KEYCODE_DPAD_UP, 0.360f, 0.755f, 0.050f, ICON_UP, false));
+        menu(add("RIGHT", PAD_DPAD_RIGHT, -1, KeyEvent.KEYCODE_DPAD_RIGHT, 0.394f, 0.830f, 0.050f, ICON_RIGHT, false));
+        menu(add("DOWN", PAD_DPAD_DOWN, -1, KeyEvent.KEYCODE_DPAD_DOWN, 0.360f, 0.905f, 0.050f, ICON_DOWN, false));
+        menu(add("LEFT", PAD_DPAD_LEFT, -1, KeyEvent.KEYCODE_DPAD_LEFT, 0.326f, 0.830f, 0.050f, ICON_LEFT, false));
 
-        // pressing a stick: L3 ducks on foot and sounds the horn in a vehicle, R3 looks behind
-        add("L3", PAD_LEFT_STICK, -1, 0, 0.285f, 0.600f, 0.040f, SYMBOL_NONE, false);
-        add("R3", PAD_RIGHT_STICK, -1, 0, 0.700f, 0.940f, 0.036f, SYMBOL_NONE, false);
-
-        // the cheat panel, top centre: it opens a list of the game's own cheat codes
-        Control cheats = add("CHEATS", -1, -1, 0, 0.5f, 0.182f, 0.033f, SYMBOL_NONE, true);
+        // pause (Start) and the cheat panel, small at the top centre
+        startControl = add("PAUSE", PAD_START, -1, KeyEvent.KEYCODE_ESCAPE, 0.500f, 0.065f,
+                0.032f, ICON_PAUSE, true);
+        startControl.showInMenu = true;
+        startControl.alwaysKey = true;
+        Control cheats = add("CHEATS", -1, -1, 0, 0.500f, 0.145f, 0.028f, ICON_NONE, true);
         cheats.opensCheats = true;
+        cheats.showInMenu = false;
 
         labelPaint.setTextAlign(Paint.Align.CENTER);
         labelPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
     }
 
     private Control add(String label, int padButton, int triggerAxis, int menuKey, float nx, float ny, float nr,
-                        int symbol, boolean pill) {
-        Control control = new Control(label, padButton, triggerAxis, menuKey, nx, ny, nr, symbol, pill);
+                        int icon, boolean pill) {
+        Control control = new Control(label, padButton, triggerAxis, menuKey, nx, ny, nr, icon, pill);
         controls.add(control);
         return control;
+    }
+
+    private Control foot(Control c) {
+        c.showInVehicle = false;
+        return c;
+    }
+
+    private Control vehicle(Control c) {
+        c.showOnFoot = false;
+        return c;
+    }
+
+    private Control menu(Control c) {
+        c.showOnFoot = c.showInVehicle = false;
+        c.showInMenu = true;
+        return c;
     }
 
     // ---- cheats ----------------------------------------------------------
@@ -443,9 +464,6 @@ public class TouchControlsView extends View implements Runnable {
     /** A cheat code, typed into the game as if it came from the keyboard. */
     private static native void nativeCheat(String code);
 
-    /** A tap on the minimap: 0 to 1 across the screen, placed by the game. */
-    private static native void nativeRadarTap(float x, float y);
-
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
@@ -461,57 +479,39 @@ public class TouchControlsView extends View implements Runnable {
             knobY = stickY;
         }
 
-        // the D-pad, low and a little right of the movement stick: the radar keeps the
-        // bottom-left corner, and it is easy to reach without covering the stick
-        float dpadCx = w * 0.360f;
-        float dpadCy = h * 0.830f;
-        float dpadOffset = unit * 0.075f;
         for (Control c : controls) {
-            if (c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT) {
-                c.x = dpadCx;
-                c.y = dpadCy;
-                if (c.padButton == PAD_DPAD_UP)
-                    c.y -= dpadOffset;
-                else if (c.padButton == PAD_DPAD_RIGHT)
-                    c.x += dpadOffset;
-                else if (c.padButton == PAD_DPAD_DOWN)
-                    c.y += dpadOffset;
-                else
-                    c.x -= dpadOffset;
-                c.r = unit * 0.050f * scale;
-            }
-        }
-
-        // the PlayStation diamond: Triangle top, Circle right, Cross bottom, Square left
-        float faceCx = w * 0.850f;
-        float faceCy = h * 0.700f;
-        float faceOffset = unit * 0.124f;
-
-        for (Control c : controls) {
-            if (c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT)
-                continue;
-            if (c.symbol != SYMBOL_NONE) {
-                c.x = faceCx;
-                c.y = faceCy;
-                if (c.symbol == SYMBOL_TRIANGLE)
-                    c.y -= faceOffset;
-                else if (c.symbol == SYMBOL_CIRCLE)
-                    c.x += faceOffset;
-                else if (c.symbol == SYMBOL_CROSS)
-                    c.y += faceOffset;
-                else if (c.symbol == SYMBOL_SQUARE)
-                    c.x -= faceOffset;
-            } else {
-                c.x = w * c.nx;
-                c.y = h * c.ny;
-            }
+            c.x = w * c.nx;
+            c.y = h * c.ny;
             c.r = unit * c.nr * scale;
         }
     }
 
-    // A touch can end without an ACTION_UP: the system takes the gesture, the activity goes
-    // away, or the window is hidden. Releasing here is the safety net that keeps a held stick
-    // or button from moving CJ while nobody is touching.
+    // The radar disc, mirroring the native HUD (Radar.h's Android layout: left 18,
+    // top-from-bottom 140, 124x124 design units at the launcher's HUD size).
+    private boolean onRadar(float x, float y) {
+        float mult = getHeight() / 448f * hudScale;
+        float cx = (18f + 62f) * mult;
+        float cy = getHeight() - (140f - 62f) * mult;
+        float rx = 62f * mult;
+        float dx = (x - cx) / rx;
+        float dy = (y - cy) / rx;
+        return dx * dx + dy * dy <= 1f;
+    }
+
+    /** A radar tap is the Start button: same press/release handler, held briefly. */
+    private void tapStart() {
+        if (startControl == null || startControl.pressed)
+            return;
+        press(startControl);
+        postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (startControl.pointerId == -1)
+                    release(startControl);
+            }
+        }, 150);
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         releaseAll();
@@ -532,45 +532,28 @@ public class TouchControlsView extends View implements Runnable {
         super.onDraw(canvas);
         int a = (int) (opacity * 255f);
 
-        // the left stick; the camera has no ring, so nothing covers the view
         drawStick(canvas, stickX, stickY, stickRadius, knobX, knobY, 0.42f, a);
 
-        // the buttons
         for (Control c : controls) {
-            if (!c.visible(inVehicle, frontend))
+            if (c.invisible || !c.visible(inVehicle, frontend, conversation))
                 continue;
-            int accent = accentColor(c);
-            int ar = Color.red(accent), ag = Color.green(accent), ab = Color.blue(accent);
-
-            // dark buttons with the PlayStation colour on the rim and the symbol, as on the pad
-            int fillAlpha = (int) (a * (c.pressed ? 0.62f : 0.38f));
+            // mobile style: a soft dark disc, a thin white ring, a white icon;
+            // pressed fills brighter
             fill.setStyle(Paint.Style.FILL);
-            fill.setColor(Color.argb(fillAlpha, 16, 18, 22));
+            fill.setColor(Color.argb((int) (a * (c.pressed ? 0.66f : 0.34f)), 12, 14, 16));
             drawShape(canvas, c, fill);
 
             border.setStyle(Paint.Style.STROKE);
-            border.setStrokeWidth(Math.max(2f, c.r * 0.075f));
-            border.setColor(Color.argb(c.pressed ? a : (int) (a * 0.88f), ar, ag, ab));
+            border.setStrokeWidth(Math.max(2f, c.r * 0.055f));
+            border.setColor(Color.argb(c.pressed ? a : (int) (a * 0.80f), 243, 245, 246));
             drawShape(canvas, c, border);
 
-            if (c.symbol != SYMBOL_NONE && (!frontend || isDpad(c))) {
-                drawSymbol(canvas, c, accent, a);
-            } else {
-                String label = c.label(frontend);
-                if (frontend && mapScreen && c.padButton == PAD_B)
-                    label = "MARK";
-                drawLabel(canvas, c, label, a);
-            }
+            if (c.icon != ICON_NONE && !(frontend && mapScreen && c.padButton == PAD_B))
+                drawIcon(canvas, c, a);
+            else
+                drawLabel(canvas, c, frontend && mapScreen && c.padButton == PAD_B ? "MARK" : c.label, a);
         }
 
-        // A conversation asks the pad for yes (right) or no (left). Say so on the D-pad,
-        // since that is the one moment its arrows are not movement.
-        if (conversation && !frontend) {
-            drawConversationLabel(canvas, PAD_DPAD_RIGHT, "YES", 0xFF9BE59B, a);
-            drawConversationLabel(canvas, PAD_DPAD_LEFT, "NO", 0xFFFF9B9B, a);
-        }
-
-        // a small build tag, so a screenshot shows which controls are running
         labelPaint.setTextAlign(Paint.Align.LEFT);
         labelPaint.setTextSize(Math.max(16f, getWidth() * 0.020f));
         labelPaint.setColor(Color.argb((int) (a * 0.62f), 156, 204, 101));
@@ -601,81 +584,6 @@ public class TouchControlsView extends View implements Runnable {
         }
     }
 
-    private static boolean isDpad(Control c) {
-        return c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT;
-    }
-
-    private Control controlForButton(int padButton) {
-        for (Control c : controls) {
-            if (c.padButton == padButton)
-                return c;
-        }
-        return null;
-    }
-
-    private void drawConversationLabel(Canvas canvas, int padButton, String text, int color, int a) {
-        Control c = controlForButton(padButton);
-        if (c == null)
-            return;
-        labelPaint.setTextSize(Math.max(20f, c.r * 0.82f));
-        labelPaint.setColor(color);
-        labelPaint.setAlpha(a);
-        canvas.drawText(text, c.x, c.y + c.r * 2.05f, labelPaint);
-        labelPaint.setAlpha(255);
-    }
-
-    /** Draws the PlayStation symbol: Triangle, Circle, Cross or Square. */
-    private void drawSymbol(Canvas canvas, Control c, int color, int a) {
-        symbolPaint.setStyle(Paint.Style.STROKE);
-        symbolPaint.setStrokeWidth(Math.max(2f, c.r * (isDpad(c) ? 0.17f : 0.105f)));
-        symbolPaint.setStrokeCap(Paint.Cap.ROUND);
-        symbolPaint.setStrokeJoin(Paint.Join.ROUND);
-        symbolPaint.setColor(Color.argb(a, Color.red(color), Color.green(color), Color.blue(color)));
-
-        float s = c.r * (isDpad(c) ? 0.60f : 0.50f);
-        switch (c.symbol) {
-            case SYMBOL_TRIANGLE:
-                symbolPath.reset();
-                symbolPath.moveTo(c.x, c.y - s * 1.05f);
-                symbolPath.lineTo(c.x + s * 0.95f, c.y + s * 0.62f);
-                symbolPath.lineTo(c.x - s * 0.95f, c.y + s * 0.62f);
-                symbolPath.close();
-                canvas.drawPath(symbolPath, symbolPaint);
-                break;
-            case SYMBOL_CIRCLE:
-                canvas.drawCircle(c.x, c.y, s * 0.92f, symbolPaint);
-                break;
-            case SYMBOL_CROSS:
-                canvas.drawLine(c.x - s * 0.72f, c.y - s * 0.72f, c.x + s * 0.72f, c.y + s * 0.72f,
-                        symbolPaint);
-                canvas.drawLine(c.x + s * 0.72f, c.y - s * 0.72f, c.x - s * 0.72f, c.y + s * 0.72f,
-                        symbolPaint);
-                break;
-            case SYMBOL_SQUARE:
-                canvas.drawRect(c.x - s * 0.70f, c.y - s * 0.70f, c.x + s * 0.70f, c.y + s * 0.70f,
-                        symbolPaint);
-                break;
-            case SYMBOL_UP:
-                canvas.drawLine(c.x - s * 0.78f, c.y + s * 0.32f, c.x, c.y - s * 0.42f, symbolPaint);
-                canvas.drawLine(c.x, c.y - s * 0.42f, c.x + s * 0.78f, c.y + s * 0.32f, symbolPaint);
-                break;
-            case SYMBOL_RIGHT:
-                canvas.drawLine(c.x - s * 0.32f, c.y - s * 0.78f, c.x + s * 0.42f, c.y, symbolPaint);
-                canvas.drawLine(c.x + s * 0.42f, c.y, c.x - s * 0.32f, c.y + s * 0.78f, symbolPaint);
-                break;
-            case SYMBOL_DOWN:
-                canvas.drawLine(c.x - s * 0.78f, c.y - s * 0.32f, c.x, c.y + s * 0.42f, symbolPaint);
-                canvas.drawLine(c.x, c.y + s * 0.42f, c.x + s * 0.78f, c.y - s * 0.32f, symbolPaint);
-                break;
-            case SYMBOL_LEFT:
-                canvas.drawLine(c.x + s * 0.32f, c.y - s * 0.78f, c.x - s * 0.42f, c.y, symbolPaint);
-                canvas.drawLine(c.x - s * 0.42f, c.y, c.x + s * 0.32f, c.y + s * 0.78f, symbolPaint);
-                break;
-            default:
-                break;
-        }
-    }
-
     private void drawLabel(Canvas canvas, Control c, String label, int a) {
         float maxWidth = c.pill ? c.r * 2.55f : c.r * 1.55f;
         float textSize = Math.min(c.r * 1.05f, maxWidth / (0.60f * Math.max(1, label.length())));
@@ -686,36 +594,213 @@ public class TouchControlsView extends View implements Runnable {
         canvas.drawText(label, c.x, c.y - (f.ascent + f.descent) * 0.5f, labelPaint);
     }
 
-    /**
-     * Mobile San Andreas' buttons are one colour: a white ring and a white symbol on a
-     * dark translucent disc. The shoulders, Start and Select stay a little dimmer.
-     */
-    private int accentColor(Control c) {
-        switch (c.symbol) {
-            case SYMBOL_TRIANGLE:
-            case SYMBOL_CIRCLE:
-            case SYMBOL_CROSS:
-            case SYMBOL_SQUARE:
-                return 0xFFF3F5F6;
+    /** The mobile widget icons: white line/fill pictograms, sized to the button. */
+    private void drawIcon(Canvas canvas, Control c, int a) {
+        float x = c.x, y = c.y, s = c.r * 0.58f;
+        iconPaint.setColor(Color.argb(a, 245, 247, 248));
+        iconPaint.setStrokeCap(Paint.Cap.ROUND);
+        iconPaint.setStrokeJoin(Paint.Join.ROUND);
+        iconPaint.setStrokeWidth(Math.max(2.5f, c.r * 0.11f));
+        iconPaint.setStyle(Paint.Style.STROKE);
+        switch (c.icon) {
+            case ICON_FIST: {
+                // a fist: knuckle block, finger grooves, thumb
+                iconPaint.setStyle(Paint.Style.FILL);
+                pillRect.set(x - s * 0.62f, y - s * 0.72f, x + s * 0.62f, y + s * 0.55f);
+                canvas.drawRoundRect(pillRect, s * 0.28f, s * 0.28f, iconPaint);
+                pillRect.set(x - s * 0.48f, y + s * 0.30f, x + s * 0.48f, y + s * 0.95f);
+                canvas.drawRoundRect(pillRect, s * 0.22f, s * 0.22f, iconPaint);
+                iconPaint.setStyle(Paint.Style.STROKE);
+                iconPaint.setColor(Color.argb(a, 40, 44, 48));
+                iconPaint.setStrokeWidth(Math.max(2f, c.r * 0.07f));
+                for (int i = -1; i <= 1; i++)
+                    canvas.drawLine(x + i * s * 0.42f, y - s * 0.68f, x + i * s * 0.42f,
+                            y - s * 0.05f, iconPaint);
+                break;
+            }
+            case ICON_RUN: {
+                // a running man: head, leaning torso, swinging arms and legs
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(x + s * 0.38f, y - s * 0.78f, s * 0.26f, iconPaint);
+                iconPaint.setStyle(Paint.Style.STROKE);
+                line(canvas, x + s * 0.28f, y - s * 0.45f, x - s * 0.05f, y + s * 0.15f);
+                line(canvas, x + s * 0.18f, y - s * 0.30f, x + s * 0.72f, y - s * 0.05f);
+                line(canvas, x + s * 0.18f, y - s * 0.30f, x - s * 0.45f, y - s * 0.55f);
+                line(canvas, x - s * 0.05f, y + s * 0.15f, x + s * 0.55f, y + s * 0.55f);
+                line(canvas, x + s * 0.55f, y + s * 0.55f, x + s * 0.50f, y + s * 0.95f);
+                line(canvas, x - s * 0.05f, y + s * 0.15f, x - s * 0.65f, y + s * 0.45f);
+                line(canvas, x - s * 0.65f, y + s * 0.45f, x - s * 0.95f, y + s * 0.30f);
+                break;
+            }
+            case ICON_JUMP: {
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(x, y - s * 0.72f, s * 0.26f, iconPaint);
+                iconPaint.setStyle(Paint.Style.STROKE);
+                line(canvas, x, y - s * 0.40f, x, y + s * 0.25f);
+                line(canvas, x, y - s * 0.25f, x - s * 0.62f, y - s * 0.62f);
+                line(canvas, x, y - s * 0.25f, x + s * 0.62f, y - s * 0.62f);
+                line(canvas, x, y + s * 0.25f, x - s * 0.55f, y + s * 0.80f);
+                line(canvas, x, y + s * 0.25f, x + s * 0.55f, y + s * 0.80f);
+                break;
+            }
+            case ICON_CROUCH: {
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(x + s * 0.30f, y - s * 0.55f, s * 0.26f, iconPaint);
+                iconPaint.setStyle(Paint.Style.STROKE);
+                line(canvas, x + s * 0.22f, y - s * 0.25f, x - s * 0.25f, y + s * 0.20f);
+                line(canvas, x + s * 0.05f, y - s * 0.12f, x + s * 0.55f, y + s * 0.35f);
+                line(canvas, x - s * 0.25f, y + s * 0.20f, x + s * 0.35f, y + s * 0.55f);
+                line(canvas, x + s * 0.35f, y + s * 0.55f, x + s * 0.35f, y + s * 0.92f);
+                line(canvas, x - s * 0.25f, y + s * 0.20f, x - s * 0.70f, y + s * 0.55f);
+                line(canvas, x - s * 0.70f, y + s * 0.55f, x - s * 0.70f, y + s * 0.92f);
+                break;
+            }
+            case ICON_CAR: {
+                // a car side-on with an open-door notch
+                iconPath.reset();
+                iconPath.moveTo(x - s * 0.95f, y + s * 0.45f);
+                iconPath.lineTo(x - s * 0.90f, y - s * 0.05f);
+                iconPath.lineTo(x - s * 0.45f, y - s * 0.12f);
+                iconPath.lineTo(x - s * 0.25f, y - s * 0.55f);
+                iconPath.lineTo(x + s * 0.35f, y - s * 0.55f);
+                iconPath.lineTo(x + s * 0.62f, y - s * 0.10f);
+                iconPath.lineTo(x + s * 0.95f, y + s * 0.05f);
+                iconPath.lineTo(x + s * 0.95f, y + s * 0.45f);
+                iconPath.close();
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawPath(iconPath, iconPaint);
+                canvas.drawCircle(x - s * 0.55f, y + s * 0.55f, s * 0.24f, iconPaint);
+                canvas.drawCircle(x + s * 0.58f, y + s * 0.55f, s * 0.24f, iconPaint);
+                break;
+            }
+            case ICON_CAMERA: {
+                pillRect.set(x - s * 0.85f, y - s * 0.50f, x + s * 0.85f, y + s * 0.65f);
+                canvas.drawRoundRect(pillRect, s * 0.22f, s * 0.22f, iconPaint);
+                line(canvas, x - s * 0.35f, y - s * 0.50f, x - s * 0.20f, y - s * 0.82f);
+                line(canvas, x - s * 0.20f, y - s * 0.82f, x + s * 0.25f, y - s * 0.82f);
+                line(canvas, x + s * 0.25f, y - s * 0.82f, x + s * 0.40f, y - s * 0.50f);
+                canvas.drawCircle(x, y + s * 0.08f, s * 0.34f, iconPaint);
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(x, y + s * 0.08f, s * 0.13f, iconPaint);
+                break;
+            }
+            case ICON_AIM: {
+                canvas.drawCircle(x, y, s * 0.62f, iconPaint);
+                line(canvas, x, y - s * 0.95f, x, y - s * 0.35f);
+                line(canvas, x, y + s * 0.35f, x, y + s * 0.95f);
+                line(canvas, x - s * 0.95f, y, x - s * 0.35f, y);
+                line(canvas, x + s * 0.35f, y, x + s * 0.95f, y);
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(x, y, s * 0.12f, iconPaint);
+                break;
+            }
+            case ICON_SWAP: {
+                line(canvas, x - s * 0.80f, y - s * 0.35f, x + s * 0.55f, y - s * 0.35f);
+                line(canvas, x + s * 0.25f, y - s * 0.68f, x + s * 0.62f, y - s * 0.35f);
+                line(canvas, x + s * 0.25f, y - s * 0.02f, x + s * 0.62f, y - s * 0.35f);
+                line(canvas, x + s * 0.80f, y + s * 0.35f, x - s * 0.55f, y + s * 0.35f);
+                line(canvas, x - s * 0.25f, y + s * 0.02f, x - s * 0.62f, y + s * 0.35f);
+                line(canvas, x - s * 0.25f, y + s * 0.68f, x - s * 0.62f, y + s * 0.35f);
+                break;
+            }
+            case ICON_GAS:
+            case ICON_BRAKE: {
+                // a pedal, slanted, with grip lines and a direction chevron
+                iconPath.reset();
+                iconPath.moveTo(x - s * 0.30f, y - s * 0.85f);
+                iconPath.lineTo(x + s * 0.55f, y - s * 0.85f);
+                iconPath.lineTo(x + s * 0.30f, y + s * 0.85f);
+                iconPath.lineTo(x - s * 0.55f, y + s * 0.85f);
+                iconPath.close();
+                canvas.drawPath(iconPath, iconPaint);
+                for (int i = 0; i < 3; i++) {
+                    float yy = y - s * 0.45f + i * s * 0.45f;
+                    line(canvas, x - s * 0.32f + i * s * 0.07f, yy, x + s * 0.34f - i * s * 0.07f, yy);
+                }
+                break;
+            }
+            case ICON_HANDBRAKE: {
+                line(canvas, x - s * 0.75f, y + s * 0.75f, x + s * 0.45f, y - s * 0.45f);
+                iconPaint.setStyle(Paint.Style.FILL);
+                pillRect.set(x + s * 0.30f, y - s * 0.85f, x + s * 0.90f, y - s * 0.35f);
+                canvas.drawRoundRect(pillRect, s * 0.25f, s * 0.25f, iconPaint);
+                iconPaint.setStyle(Paint.Style.STROKE);
+                line(canvas, x - s * 0.95f, y + s * 0.85f, x + s * 0.15f, y + s * 0.85f);
+                break;
+            }
+            case ICON_HORN: {
+                iconPath.reset();
+                iconPath.moveTo(x - s * 0.85f, y - s * 0.25f);
+                iconPath.lineTo(x - s * 0.35f, y - s * 0.25f);
+                iconPath.lineTo(x + s * 0.25f, y - s * 0.75f);
+                iconPath.lineTo(x + s * 0.25f, y + s * 0.75f);
+                iconPath.lineTo(x - s * 0.35f, y + s * 0.25f);
+                iconPath.lineTo(x - s * 0.85f, y + s * 0.25f);
+                iconPath.close();
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawPath(iconPath, iconPaint);
+                iconPaint.setStyle(Paint.Style.STROKE);
+                pillRect.set(x + s * 0.30f, y - s * 0.55f, x + s * 1.05f, y + s * 0.55f);
+                canvas.drawArc(pillRect, -55f, 110f, false, iconPaint);
+                pillRect.set(x + s * 0.45f, y - s * 0.85f, x + s * 1.30f, y + s * 0.85f);
+                canvas.drawArc(pillRect, -55f, 110f, false, iconPaint);
+                break;
+            }
+            case ICON_LOOK_LEFT:
+            case ICON_LOOK_RIGHT: {
+                float d = c.icon == ICON_LOOK_LEFT ? -1f : 1f;
+                // an eye with a look arrow
+                iconPath.reset();
+                iconPath.moveTo(x - s * 0.90f, y);
+                iconPath.quadTo(x, y - s * 0.85f, x + s * 0.90f, y);
+                iconPath.quadTo(x, y + s * 0.85f, x - s * 0.90f, y);
+                canvas.drawPath(iconPath, iconPaint);
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(x + d * s * 0.30f, y, s * 0.24f, iconPaint);
+                break;
+            }
+            case ICON_PAUSE: {
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawRect(x - s * 0.55f, y - s * 0.70f, x - s * 0.12f, y + s * 0.70f, iconPaint);
+                canvas.drawRect(x + s * 0.12f, y - s * 0.70f, x + s * 0.55f, y + s * 0.70f, iconPaint);
+                break;
+            }
+            case ICON_CHECK: {
+                line(canvas, x - s * 0.75f, y + s * 0.05f, x - s * 0.20f, y + s * 0.65f);
+                line(canvas, x - s * 0.20f, y + s * 0.65f, x + s * 0.80f, y - s * 0.65f);
+                break;
+            }
+            case ICON_XMARK: {
+                line(canvas, x - s * 0.60f, y - s * 0.60f, x + s * 0.60f, y + s * 0.60f);
+                line(canvas, x + s * 0.60f, y - s * 0.60f, x - s * 0.60f, y + s * 0.60f);
+                break;
+            }
+            case ICON_BACK: {
+                line(canvas, x + s * 0.70f, y, x - s * 0.55f, y);
+                line(canvas, x - s * 0.10f, y - s * 0.55f, x - s * 0.62f, y);
+                line(canvas, x - s * 0.10f, y + s * 0.55f, x - s * 0.62f, y);
+                break;
+            }
+            case ICON_UP:
+            case ICON_DOWN:
+            case ICON_LEFT:
+            case ICON_RIGHT: {
+                float dx = c.icon == ICON_LEFT ? -1f : c.icon == ICON_RIGHT ? 1f : 0f;
+                float dy = c.icon == ICON_UP ? -1f : c.icon == ICON_DOWN ? 1f : 0f;
+                float px = dy, py = dx;
+                line(canvas, x - dx * s * 0.35f - px * s * 0.65f, y - dy * s * 0.35f - py * s * 0.65f,
+                        x + dx * s * 0.55f, y + dy * s * 0.55f);
+                line(canvas, x - dx * s * 0.35f + px * s * 0.65f, y - dy * s * 0.35f + py * s * 0.65f,
+                        x + dx * s * 0.55f, y + dy * s * 0.55f);
+                break;
+            }
             default:
                 break;
         }
-        switch (c.padButton) {
-            case PAD_DPAD_UP:
-            case PAD_DPAD_RIGHT:
-            case PAD_DPAD_DOWN:
-            case PAD_DPAD_LEFT:
-                return 0xFFD7DEE2;
-            case PAD_LEFT_SHOULDER:
-            case PAD_RIGHT_SHOULDER:
-                return 0xFFB8C0C6;
-            case PAD_START:
-                return 0xFFE8ECEE;
-            case PAD_BACK:
-                return 0xFFA9B4BB;
-            default:
-                return 0xFF8FA0AC;
-        }
+    }
+
+    private void line(Canvas canvas, float x1, float y1, float x2, float y2) {
+        canvas.drawLine(x1, y1, x2, y2, iconPaint);
     }
 
     // ---- the game's state ------------------------------------------------
@@ -728,7 +813,7 @@ public class TouchControlsView extends View implements Runnable {
     public void setGameState(boolean vehicle, boolean menu, boolean map, boolean talk) {
         if (vehicle != inVehicle) {
             for (Control c : controls) {
-                if (c.pressed && !c.visible(vehicle, frontend)) {
+                if (c.pressed && !c.visible(vehicle, frontend, conversation)) {
                     release(c);
                     c.pointerId = -1;
                 }
@@ -794,7 +879,7 @@ public class TouchControlsView extends View implements Runnable {
         Control hit = null;
         float best = Float.MAX_VALUE;
         for (Control c : controls) {
-            if (!c.visible(inVehicle, frontend))
+            if (!c.visible(inVehicle, frontend, conversation))
                 continue;
             float distance = hitDistance(c, x, y);
             if (distance <= 1.15f && distance < best) {
@@ -811,8 +896,8 @@ public class TouchControlsView extends View implements Runnable {
         // the left part of the screen is the movement stick: it appears where the thumb lands,
         // so it can be kept off the radar at the bottom left
         if (x < getWidth() * 0.45f) {
-            // a touch that does not move is also the minimap's waypoint tap; the game
-            // takes it only on the radar itself
+            // a short tap that does not move may be the radar tap (Start/pause, as on
+            // mobile); a drag is the stick and cancels it in pointerMove
             if (!frontend) {
                 tapPointer = id;
                 tapDownX = x;
@@ -889,8 +974,8 @@ public class TouchControlsView extends View implements Runnable {
             float y = event.getY(index);
             if (event.getEventTime() - tapDownTime < 350 &&
                 Math.hypot(x - tapDownX, y - tapDownY) <= tapSlop() &&
-                getWidth() > 0 && getHeight() > 0)
-                nativeRadarTap(x / getWidth(), y / getHeight());
+                !frontend && onRadar(x, y))
+                tapStart();
         }
         if (id == stickPointer)
             releaseStick();

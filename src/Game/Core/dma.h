@@ -141,6 +141,39 @@ float PortHudScale();
 // x's measured from the screen's right edge. Android's HUD is the touch widgets', which lay out on their own, so it has
 // these and uses none. Player 1's armour, breath and health bars are BAR_HEIGHT apart plus a gap of 5, then 6;
 // player 2's, below them in a co-op game, have gaps of 6 and 6.
+#if defined(__ANDROID__)
+// the mobile player info: the weapon icon in its box top-right, the clock beside it,
+// armour/health bars under the clock, money below, wanted stars under that, inset from
+// the right edge as in GTA SA mobile's HUD
+#define HUD_PLAYERINFO_RIGHT_MARGIN 26.0f
+#define HUD_PLAYERINFO_CLOCK_Y 18.0f
+#define HUD_PLAYERINFO_MONEY_Y 100.0f
+#define HUD_PLAYERINFO_NUMBERS_SCALE_X 0.55f
+#define HUD_PLAYERINFO_NUMBERS_SCALE_Y 1.1f
+#define HUD_PLAYERINFO_BAR_HEIGHT 11.0f
+#define HUD_PLAYERINFO_ARMOUR_X 94.0f
+#define HUD_PLAYERINFO_ARMOUR_Y 46.0f
+#define HUD_PLAYERINFO_BREATH_X 94.0f
+#define HUD_PLAYERINFO_BREATH_Y (HUD_PLAYERINFO_ARMOUR_Y + HUD_PLAYERINFO_BAR_HEIGHT + 5.0f)
+#define HUD_PLAYERINFO_HEALTH_X 141.0f
+#define HUD_PLAYERINFO_HEALTH_Y (HUD_PLAYERINFO_BREATH_Y + HUD_PLAYERINFO_BAR_HEIGHT + 6.0f)
+#define HUD_PLAYERINFO_HEALTH_BAR_WIDTH 109.0f
+#define HUD_PLAYERINFO_ARMOUR_BAR_WIDTH 62.0f
+#define HUD_PLAYERINFO_BREATH_BAR_WIDTH 62.0f
+#define HUD_PLAYERINFO_WEAPON_Y 16.0f
+#define HUD_PLAYERINFO_WEAPON_ICON_WIDTH 54.0f
+#define HUD_PLAYERINFO_WEAPON_ICON_HEIGHT 64.0f
+#define HUD_PLAYERINFO_AMMO_Y_OFFSET 50.0f
+#define HUD_PLAYERINFO_PLAYER2_ARMOUR_Y 164.0f
+#define HUD_PLAYERINFO_PLAYER2_BREATH_Y (HUD_PLAYERINFO_PLAYER2_ARMOUR_Y + HUD_PLAYERINFO_BAR_HEIGHT + 6.0f)
+#define HUD_PLAYERINFO_PLAYER2_HEALTH_Y (HUD_PLAYERINFO_PLAYER2_BREATH_Y + HUD_PLAYERINFO_BAR_HEIGHT + 6.0f)
+#define HUD_PLAYERINFO_PLAYER2_WEAPON_Y 138.0f
+#define HUD_PLAYERINFO_PLAYER2_WEAPON_X_OFFSET 111.0f
+#define HUD_PLAYERINFO_WANTED_X 24.0f
+#define HUD_PLAYERINFO_WANTED_Y 128.0f
+#define HUD_PLAYERINFO_WANTED_STAR_SPACING 18.0f
+#define HUD_PLAYERINFO_WANTED_SCALE_X 0.605f
+#else
 #define HUD_PLAYERINFO_RIGHT_MARGIN 32.0f  // the clock's, the money's and the weapon icon's right edge
 #define HUD_PLAYERINFO_CLOCK_Y 22.0f
 #define HUD_PLAYERINFO_MONEY_Y 89.0f
@@ -170,4 +203,5 @@ float PortHudScale();
 #define HUD_PLAYERINFO_WANTED_Y 114.0f
 #define HUD_PLAYERINFO_WANTED_STAR_SPACING 18.0f
 #define HUD_PLAYERINFO_WANTED_SCALE_X 0.605f
+#endif
 #define HUD_PLAYERINFO_WANTED_SCALE_Y 1.21f
