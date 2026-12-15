@@ -82,7 +82,15 @@ typedef intptr_t s_native;
 #define DEFAULT_SCREEN_HEIGHT 480
 #define DEFAULT_HUD_WIDTH 640.0f
 #define DEFAULT_HUD_HEIGHT 448.0f
+#if defined(__ANDROID__)
+// the HUD is written for 640x448; scaling x by the width and y by the height stretches
+// every element sideways on a 20:9 panel (the radar came out an oval). Both axes take
+// the height's scale, so shapes keep their proportions; left-anchored places measure
+// from the left edge and HUD_RIGHT_X from the right, as before
+#define HUD_MULT_X ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT)
+#else
 #define HUD_MULT_X ((float)RsGlobal.screenWidth / DEFAULT_HUD_WIDTH)
+#endif
 #define HUD_MULT_Y ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT)
 #define SCALE_HUD_X(x) ((x) * HUD_MULT_X)
 #define SCALE_HUD_Y(y) ((y) * HUD_MULT_Y)

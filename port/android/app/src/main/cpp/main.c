@@ -30,7 +30,7 @@
 /* Bumped with build.gradle's versionName: the launcher shows the same string, so a
  * report can tell a new build from an old one at a glance. */
 #ifndef PORT_VERSION
-#define PORT_VERSION "1.0.6"
+#define PORT_VERSION "1.0.7"
 #endif
 
 /* The folder the player copies the PC game into (GateActivity checks it too). */
@@ -296,7 +296,7 @@ static void choose_user_folder(const char *game_dir, const char *internal, char 
     if (internal && *internal)
         snprintf(user, size, "%s/user", internal);
     else
-        snprintf(user, size, "/data/data/mu.alma.gtasa.port/files/user");
+        snprintf(user, size, "/data/data/com.kallzzxa.gtasapcport/files/user");
 }
 
 /* The launcher's settings (GateActivity writes launcher.conf into the app's files
@@ -315,6 +315,7 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
     unsetenv("GTASA_RENDERER");
     unsetenv("GTASA_PORT_AUDIO");
     unsetenv("GTASA_PORT_SHADOWS");
+    unsetenv("GTASA_PORT_FRAMELIMIT");
 
     snprintf(path, sizeof(path), "%s/launcher.conf", internal);
     file = fopen(path, "r");
@@ -351,6 +352,8 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
             setenv("GTASA_PORT_AUDIO", "off", 1);
         else if (!strcmp(key, "shadows") && *value)
             setenv("GTASA_PORT_SHADOWS", value, 1);
+        else if (!strcmp(key, "framelimit") && *value)
+            setenv("GTASA_PORT_FRAMELIMIT", value, 1);
     }
     fclose(file);
 }
@@ -379,7 +382,7 @@ int main(int argc, char **argv)
         read_launcher_conf(internal, game, sizeof(game));
         snprintf(user, sizeof(user), "%s/user", internal);
     } else {
-        snprintf(user, sizeof(user), "/data/data/mu.alma.gtasa.port/files/user");
+        snprintf(user, sizeof(user), "/data/data/com.kallzzxa.gtasapcport/files/user");
     }
     mkdir(user, 0770);
 

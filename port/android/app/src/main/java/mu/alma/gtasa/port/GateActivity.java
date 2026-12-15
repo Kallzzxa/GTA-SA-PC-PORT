@@ -71,6 +71,7 @@ public class GateActivity extends Activity {
     private TextView status;
     private EditText dirField;
     private Spinner resolutionSpinner;
+    private Spinner frameLimitSpinner;
     private Spinner rendererSpinner;
     private Spinner shadowsSpinner;
     private Switch fullscreenSwitch;
@@ -105,6 +106,13 @@ public class GateActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // the launcher fills the panel too, cutout included (see GameActivity)
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams params = getWindow().getAttributes();
+            params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(params);
+        }
         prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
         setContentView(buildUi());
         autoDetectGameFolder();
@@ -319,6 +327,25 @@ public class GateActivity extends Activity {
         resolutionSpinner.setAdapter(resolutionAdapter);
         resolutionSpinner.setSelection(savedResolutionIndex());
         addRow(root, "Resolution", resolutionSpinner, true);
+
+        // the game's own frame limiter defaults to 30 and the launcher is where a phone
+        // player can change it: 60 stable by default, unlimited for those who want it
+        frameLimitSpinner = new Spinner(this);
+        ArrayAdapter<String> frameLimitAdapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{"60 (default, stable)", "Unlimited", "30"});
+        frameLimitAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        frameLimitSpinner.setAdapter(frameLimitAdapter);
+        frameLimitSpinner.setSelection(frameLimitIndex(prefs.getString(
+                LauncherSettings.KEY_FRAME_LIMIT, LauncherSettings.DEFAULT_FRAME_LIMIT)));
+        addRow(root, "Frame limit", frameLimitSpinner, true);
+        TextView frameLimitNote = text(
+                "60 is the stable choice. Unlimited removes the cap entirely; the game's "
+                        + "physics and timing were built around a capped rate and can misbehave "
+                        + "far above 60. This setting overrides the in-game Display Setup limiter.",
+                12, 0xFF7D878D, false);
+        frameLimitNote.setPadding(0, dp(2), 0, dp(4));
+        root.addView(frameLimitNote);
 
         fullscreenSwitch = new Switch(this);
         fullscreenSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_FULLSCREEN, true));
@@ -701,6 +728,7 @@ public class GateActivity extends Activity {
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_X, invertXSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, invertYSwitch.isChecked())
                 .putString(LauncherSettings.KEY_SHADOWS, selectedShadows())
+                .putString(LauncherSettings.KEY_FRAME_LIMIT, selectedFrameLimit())
                 .apply();
     }
 
@@ -718,6 +746,24 @@ public class GateActivity extends Activity {
         if ("high".equals(value))
             return 2;
         return 0;
+    }
+
+    /** The Frame limit spinner's rows: 60 (the default), Unlimited, 30. */
+    private static int frameLimitIndex(String value) {
+        if ("0".equals(value))
+            return 1;
+        if ("30".equals(value))
+            return 2;
+        return 0;
+    }
+
+    private String selectedFrameLimit() {
+        int index = frameLimitSpinner.getSelectedItemPosition();
+        if (index == 1)
+            return "0";
+        if (index == 2)
+            return "30";
+        return "60";
     }
 
     private String selectedShadows() {
@@ -739,6 +785,7 @@ public class GateActivity extends Activity {
         out.append("renderer=").append(LauncherSettings.RENDERER).append('\n');
         out.append("audio=").append(soundSwitch.isChecked() ? "on" : "off").append('\n');
         out.append("shadows=").append(selectedShadows()).append('\n');
+        out.append("framelimit=").append(selectedFrameLimit()).append('\n');
         try {
             FileWriter writer = new FileWriter(new File(getFilesDir(), "launcher.conf"));
             writer.write(out.toString());

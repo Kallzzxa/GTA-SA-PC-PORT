@@ -8,11 +8,13 @@ android {
     ndkVersion '26.1.10909125'
 
     defaultConfig {
-        applicationId 'mu.alma.gtasa.port'
+        // this fork's own id, so it installs beside the upstream port instead of
+        // replacing it (the game data and saves live in the player's folder either way)
+        applicationId 'com.kallzzxa.gtasapcport'
         minSdk 24
         targetSdk 34
-        versionCode 24
-        versionName '1.0.6'
+        versionCode 25
+        versionName '1.0.7'
 
         ndk {
             abiFilters 'arm64-v8a'

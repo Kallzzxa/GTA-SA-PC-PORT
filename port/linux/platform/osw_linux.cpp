@@ -244,7 +244,21 @@ int32 GetFrameLimit();  // Frontend_PC.cpp's: the menu's frame limit, 0 uncapped
 static void WaitForFrameLimit()
 {
     static unsigned long long next;
-    int32 limit = GetFrameLimit();
+    // the Android launcher's frame limit ($GTASA_PORT_FRAMELIMIT, from launcher.conf via
+    // main.c): the launcher is the authority there, since the game's own limiter defaults
+    // to 30 and a phone player has no registry to keep another choice in. 0 is unlimited.
+    // Read once; without it the menu's choice stands as before
+    static int32 envLimit = -2;
+    if (envLimit == -2) {
+        const char *env = getenv("GTASA_PORT_FRAMELIMIT");
+        envLimit = -1;
+        if (env && *env) {
+            int32 parsed = atoi(env);
+            if (parsed == 0 || (parsed >= 10 && parsed <= 1000))
+                envLimit = parsed;
+        }
+    }
+    int32 limit = envLimit >= 0 ? envLimit : GetFrameLimit();
 
     if ((limit == 0 || limit > RsGlobal.maxFPS) &&
         (CReplay::Mode == REPLAY_MODE_PLAYBACK || AudioEngine.IsBeatInfoPresent()))
