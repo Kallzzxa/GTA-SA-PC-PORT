@@ -235,6 +235,26 @@ RwBool psCameraBeginUpdate(RwCamera *pCamera)
     return TRUE;
 }
 
+#if defined(__ANDROID__)
+// the launcher's HUD size ($GTASA_PORT_HUDSCALE, from launcher.conf via main.c), the
+// factor dma.h's HUD_MULT_X/Y grow by on Android. Read once; 1.30 without it, the
+// launcher's default, and only sane values are taken
+float PortHudScale()
+{
+    static float scale = -1.0f;
+    if (scale < 0.0f) {
+        scale = 1.30f;
+        const char *env = getenv("GTASA_PORT_HUDSCALE");
+        if (env && *env) {
+            float parsed = (float)atof(env);
+            if (parsed >= 0.5f && parsed <= 2.0f)
+                scale = parsed;
+        }
+    }
+    return scale;
+}
+#endif
+
 #if defined(GTA_FIXES)
 int32 GetFrameLimit();  // Frontend_PC.cpp's: the menu's frame limit, 0 uncapped (#4932)
 

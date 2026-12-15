@@ -18,12 +18,16 @@ final class LauncherSettings {
     static final String KEY_LOOK_INVERT_Y = "look_invert_y";
     static final String KEY_SHADOWS = "shadows";
     static final String KEY_FRAME_LIMIT = "frame_limit";
+    static final String KEY_HUD_SCALE = "hud_scale";
 
     static final String DEFAULT_DIR = "/storage/emulated/0/GTA-SA";
     static final String DEFAULT_SHADOWS = "low";
     // 60 is the stable default; "0" is unlimited (the game's own limiter defaults to 30,
     // which capped the upstream build at 30 FPS with no launcher setting to change it)
     static final String DEFAULT_FRAME_LIMIT = "60";
+    // 130% restores the HUD's old presence: 1.0.7's proportional scale un-stretched the
+    // radar but shrank every element's width to 2.41/3.75 of the stretched original
+    static final String DEFAULT_HUD_SCALE = "1.30";
     static final String RENDERER = "gles2";
 
     private LauncherSettings() {

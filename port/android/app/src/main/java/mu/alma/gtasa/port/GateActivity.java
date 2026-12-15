@@ -72,6 +72,7 @@ public class GateActivity extends Activity {
     private EditText dirField;
     private Spinner resolutionSpinner;
     private Spinner frameLimitSpinner;
+    private Spinner hudScaleSpinner;
     private Spinner rendererSpinner;
     private Spinner shadowsSpinner;
     private Switch fullscreenSwitch;
@@ -346,6 +347,18 @@ public class GateActivity extends Activity {
                 12, 0xFF7D878D, false);
         frameLimitNote.setPadding(0, dp(2), 0, dp(4));
         root.addView(frameLimitNote);
+
+        // the HUD keeps its proportions on wide panels (1.0.7), which shrank it beside
+        // the old stretched look; this grows it back uniformly, radar still round
+        hudScaleSpinner = new Spinner(this);
+        ArrayAdapter<String> hudScaleAdapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{"130% (default)", "100%", "115%", "150%"});
+        hudScaleAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        hudScaleSpinner.setAdapter(hudScaleAdapter);
+        hudScaleSpinner.setSelection(hudScaleIndex(prefs.getString(
+                LauncherSettings.KEY_HUD_SCALE, LauncherSettings.DEFAULT_HUD_SCALE)));
+        addRow(root, "HUD size", hudScaleSpinner, true);
 
         fullscreenSwitch = new Switch(this);
         fullscreenSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_FULLSCREEN, true));
@@ -729,6 +742,7 @@ public class GateActivity extends Activity {
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, invertYSwitch.isChecked())
                 .putString(LauncherSettings.KEY_SHADOWS, selectedShadows())
                 .putString(LauncherSettings.KEY_FRAME_LIMIT, selectedFrameLimit())
+                .putString(LauncherSettings.KEY_HUD_SCALE, selectedHudScale())
                 .apply();
     }
 
@@ -766,6 +780,28 @@ public class GateActivity extends Activity {
         return "60";
     }
 
+    /** The HUD size spinner's rows: 130% (the default), 100%, 115%, 150%. */
+    private static int hudScaleIndex(String value) {
+        if ("1.00".equals(value))
+            return 1;
+        if ("1.15".equals(value))
+            return 2;
+        if ("1.50".equals(value))
+            return 3;
+        return 0;
+    }
+
+    private String selectedHudScale() {
+        int index = hudScaleSpinner.getSelectedItemPosition();
+        if (index == 1)
+            return "1.00";
+        if (index == 2)
+            return "1.15";
+        if (index == 3)
+            return "1.50";
+        return "1.30";
+    }
+
     private String selectedShadows() {
         int index = shadowsSpinner.getSelectedItemPosition();
         if (index == 1)
@@ -786,6 +822,7 @@ public class GateActivity extends Activity {
         out.append("audio=").append(soundSwitch.isChecked() ? "on" : "off").append('\n');
         out.append("shadows=").append(selectedShadows()).append('\n');
         out.append("framelimit=").append(selectedFrameLimit()).append('\n');
+        out.append("hudscale=").append(selectedHudScale()).append('\n');
         try {
             FileWriter writer = new FileWriter(new File(getFilesDir(), "launcher.conf"));
             writer.write(out.toString());

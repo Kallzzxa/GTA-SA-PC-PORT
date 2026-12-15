@@ -30,7 +30,7 @@
 /* Bumped with build.gradle's versionName: the launcher shows the same string, so a
  * report can tell a new build from an old one at a glance. */
 #ifndef PORT_VERSION
-#define PORT_VERSION "1.0.7"
+#define PORT_VERSION "1.0.8"
 #endif
 
 /* The folder the player copies the PC game into (GateActivity checks it too). */
@@ -316,6 +316,7 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
     unsetenv("GTASA_PORT_AUDIO");
     unsetenv("GTASA_PORT_SHADOWS");
     unsetenv("GTASA_PORT_FRAMELIMIT");
+    unsetenv("GTASA_PORT_HUDSCALE");
 
     snprintf(path, sizeof(path), "%s/launcher.conf", internal);
     file = fopen(path, "r");
@@ -354,6 +355,8 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
             setenv("GTASA_PORT_SHADOWS", value, 1);
         else if (!strcmp(key, "framelimit") && *value)
             setenv("GTASA_PORT_FRAMELIMIT", value, 1);
+        else if (!strcmp(key, "hudscale") && *value)
+            setenv("GTASA_PORT_HUDSCALE", value, 1);
     }
     fclose(file);
 }

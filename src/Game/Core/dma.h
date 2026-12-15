@@ -86,12 +86,17 @@ typedef intptr_t s_native;
 // the HUD is written for 640x448; scaling x by the width and y by the height stretches
 // every element sideways on a 20:9 panel (the radar came out an oval). Both axes take
 // the height's scale, so shapes keep their proportions; left-anchored places measure
-// from the left edge and HUD_RIGHT_X from the right, as before
-#define HUD_MULT_X ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT)
+// from the left edge and HUD_RIGHT_X from the right, as before. PortHudScale (the
+// launcher's HUD size, osw_linux.cpp) then grows both axes together: at 1.0 the HUD
+// is the height's scale alone, which reads small beside the old stretched widths
+// (2400/640 = 3.75 against 1080/448 = 2.41), so the launcher defaults to 1.30
+float PortHudScale();
+#define HUD_MULT_X ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT * PortHudScale())
+#define HUD_MULT_Y ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT * PortHudScale())
 #else
 #define HUD_MULT_X ((float)RsGlobal.screenWidth / DEFAULT_HUD_WIDTH)
-#endif
 #define HUD_MULT_Y ((float)RsGlobal.screenHeight / DEFAULT_HUD_HEIGHT)
+#endif
 #define SCALE_HUD_X(x) ((x) * HUD_MULT_X)
 #define SCALE_HUD_Y(y) ((y) * HUD_MULT_Y)
 #define HUD_X(x) (SCALE_HUD_X(x))
