@@ -99,6 +99,16 @@ float PortHudScale();
 #endif
 #define SCALE_HUD_X(x) ((x) * HUD_MULT_X)
 #define SCALE_HUD_Y(y) ((y) * HUD_MULT_Y)
+#if defined(__ANDROID__)
+// a place in the scripts' 640-wide design coordinates (DISPLAY_TEXT, SET_MESSAGE_FORMATTING): the design
+// canvas is 640 * HUD_MULT_X pixels wide, narrower than a 20:9 panel at the proportional scale, so it is
+// centred on the screen and the place measured inside it. Scaling from the left edge alone put a centred
+// caption (x = 320) at 320 * 3.13 = 1003 of 2400, and DrawScriptText's right-edge form at 1397; centred,
+// 320 lands on screenWidth / 2 at every HUD size
+#define HUD_DESIGN_X(x) ((SCREEN_WIDTH - DEFAULT_HUD_WIDTH * HUD_MULT_X) * 0.5f + (x) * HUD_MULT_X)
+#else
+#define HUD_DESIGN_X(x) (x) * HUD_MULT_X
+#endif
 #define HUD_X(x) (SCALE_HUD_X(x))
 #define HUD_Y(y) (SCALE_HUD_Y(y))
 #define HUD_RIGHT_X(x) (SCREEN_WIDTH - SCALE_HUD_X(x))

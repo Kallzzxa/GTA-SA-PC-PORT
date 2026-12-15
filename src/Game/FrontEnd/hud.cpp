@@ -1501,12 +1501,24 @@ void CHud::DrawScriptText(Bool8 bBeforeFade)
                                                 TempString);
                 CMessages::InsertPlayerControlKeysInString(TempString);
 
+#if defined(__ANDROID__)
+                // the script's x is a design coordinate: centre the design canvas (dma.h's HUD_DESIGN_X)
+                // instead of measuring back from the right edge, which only centres when HUD_MULT_X is
+                // screenWidth / 640. At 2400x1080 and HUD size 130% the intro caption (x = 320) sat at
+                // 2400 - 320 * 3.13 = 1397, 58% across; centred it sits at 1200
+                CFont::PrintString(
+                    HUD_DESIGN_X(CTheScripts::IntroTextLines[loop].ScriptTextAtX),
+                    RsGlobal.screenHeight - (DEFAULT_HUD_HEIGHT - CTheScripts::IntroTextLines[loop].ScriptTextAtY) *
+                                                HUD_MULT_Y,
+                    TempString);
+#else
                 CFont::PrintString(
                     RsGlobal.screenWidth - (DEFAULT_HUD_WIDTH - CTheScripts::IntroTextLines[loop].ScriptTextAtX) *
                                                HUD_MULT_X,
                     RsGlobal.screenHeight - (DEFAULT_HUD_HEIGHT - CTheScripts::IntroTextLines[loop].ScriptTextAtY) *
                                                 HUD_MULT_Y,
                     TempString);
+#endif
 
                 CFont::SetEdge(0);
             }
@@ -1565,7 +1577,9 @@ void CHud::DrawSubtitles()
             if (CTheScripts::bUseMessageFormatting)
             {
                 CFont::SetCentreSize(CTheScripts::MessageWidth * HUD_MULT_X);
-                CFont::PrintString(CTheScripts::MessageCentre * HUD_MULT_X,
+                // MessageCentre is a design coordinate too: HUD_DESIGN_X centres the design canvas on
+                // Android, where scaling it from the left edge alone left it short of the screen's centre
+                CFont::PrintString(HUD_DESIGN_X(CTheScripts::MessageCentre),
                                    HUD_BOTTOM_Y(HUD_SUBTITLE_Y) - SCALE_HUD_Y(2.0f), m_Message);
             }
             else if (bDrawingVitalStats)
