@@ -2894,6 +2894,34 @@ void CPlayerPed::HandlePlayerBreath(bool bUnderwater, float fRate)
 }
 
 #if defined(GTA_PORT) && defined(__ANDROID__)
+static void PortGetHeadAndFootPositions(CPed *pPed, CVector &vecPedHead, CVector &vecPedFeet, bool bOffset)
+{
+    RwV3d vHead = {0.0f, 0.0f, 0.0f};
+    RwV3d vLeftFoot = {0.0f, 0.0f, 0.0f};
+    RwV3d vRightFoot = {0.0f, 0.0f, 0.0f};
+    pPed->GetBonePosition(vHead, BONETAG_HEAD, false);
+    pPed->GetBonePosition(vLeftFoot, BONETAG_L_FOOT, false);
+    pPed->GetBonePosition(vRightFoot, BONETAG_R_FOOT, false);
+
+    vecPedHead = CVector(vHead.x, vHead.y, vHead.z);
+    vecPedFeet = CVector((vLeftFoot.x + vRightFoot.x) * 0.5f, (vLeftFoot.y + vRightFoot.y) * 0.5f,
+                         (vLeftFoot.z + vRightFoot.z) * 0.5f);
+
+    if (bOffset)
+    {
+        CVector vecOffsetHead(0.0f, 0.0f, 0.0f);
+        CVector vecOffsetFeet(0.0f, 0.0f, 0.0f);
+        CVector tempVectorHead(0.5f, 0.0f, 0.2f);
+        CVector tempVectorFeet(-0.5f, 0.0f, -0.2f);
+        RwV3dTransformVectors((RwV3d *)&vecOffsetHead, (RwV3d *)&tempVectorHead, 1,
+                              (RwMatrix *)&TheCamera.m_cameraMatrix);
+        RwV3dTransformVectors((RwV3d *)&vecOffsetFeet, (RwV3d *)&tempVectorFeet, 1,
+                              (RwMatrix *)&TheCamera.m_cameraMatrix);
+        vecPedHead += vecOffsetHead;
+        vecPedFeet += vecOffsetFeet;
+    }
+}
+
 static bool PortGetTouchDistance(float fTapX, float fTapY, float fMinTouchDistance, CVector ScreenCoorsHead,
                                  CVector ScreenCoorsFeet, float *pfDistanceOut)
 {
@@ -2967,7 +2995,7 @@ void CPlayerPed::HandleTapToTarget(float fTapX, float fTapY)
 
         CVector vecPedHead(0.0f, 0.0f, 0.0f);
         CVector vecPedFeet(0.0f, 0.0f, 0.0f);
-        pPed->GetHeadAndFootPositions(vecPedHead, vecPedFeet, true);
+        PortGetHeadAndFootPositions(pPed, vecPedHead, vecPedFeet, true);
 
         CVector vecScreenCoorsHead(0.0f, 0.0f, 0.0f);
         CVector vecScreenCoorsFeet(0.0f, 0.0f, 0.0f);
