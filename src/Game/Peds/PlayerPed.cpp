@@ -53,6 +53,9 @@
 
 #include "../Task/TaskBasic.h"
 #include "Gangs.h"
+#if defined(GTA_PORT) && defined(__ANDROID__)
+#include "../skeleton/skeleton.h"
+#endif
 
 bool CPlayerPed::bHasDisplayedPlayerQuitEnterCarHelpText;
 // nothing in the original refers to c0bc14, between playerIdlesAnimBlock and bHasDisplayedPlayerQuitEnterCarHelpText in .bss:
