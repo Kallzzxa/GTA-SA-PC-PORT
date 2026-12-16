@@ -40,6 +40,8 @@
 #endif
 
 #include "Core/Camera.h"
+#include "Core/World.h"
+#include "ModelInfo/VehicleModelInfo.h"
 #include "Vehicles/Vehicle.h"
 #include "win/GameState.h"
 #include "win/osw.h"
