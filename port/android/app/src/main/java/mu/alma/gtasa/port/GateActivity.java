@@ -73,11 +73,14 @@ public class GateActivity extends Activity {
     private Spinner resolutionSpinner;
     private Spinner frameLimitSpinner;
     private Spinner hudScaleSpinner;
+    private Spinner steerModeSpinner;
+    private Spinner aimModeSpinner;
     private Spinner rendererSpinner;
     private Spinner shadowsSpinner;
     private Switch fullscreenSwitch;
     private Switch fpsSwitch;
     private Switch controlsSwitch;
+    private Switch crouchButtonSwitch;
     private Switch soundSwitch;
     private Switch invertXSwitch, invertYSwitch;
     private SliderRow scaleRow, opacityRow, lookRow;
@@ -419,6 +422,36 @@ public class GateActivity extends Activity {
         controlsSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_CONTROLS, true));
         addRow(root, "On-screen controls", controlsSwitch, false);
 
+        steerModeSpinner = new Spinner(this);
+        ArrayAdapter<String> steerAdapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{"Buttons (GTA SA Android)", "Analog Stick"});
+        steerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        steerModeSpinner.setAdapter(steerAdapter);
+        steerModeSpinner.setSelection("analog".equals(prefs.getString(
+                LauncherSettings.KEY_STEER_MODE, LauncherSettings.DEFAULT_STEER_MODE)) ? 1 : 0);
+        addRow(root, "Car steering", steerModeSpinner, true);
+
+        aimModeSpinner = new Spinner(this);
+        ArrayAdapter<String> aimAdapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{"Auto Lock-On (default)", "Free Aim"});
+        aimAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        aimModeSpinner.setAdapter(aimAdapter);
+        aimModeSpinner.setSelection("free".equals(prefs.getString(
+                LauncherSettings.KEY_AIM_MODE, LauncherSettings.DEFAULT_AIM_MODE)) ? 1 : 0);
+        addRow(root, "Targeting mode", aimModeSpinner, true);
+
+        crouchButtonSwitch = new Switch(this);
+        crouchButtonSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_CROUCH_BUTTON, false));
+        addRow(root, "Show crouch button", crouchButtonSwitch, false);
+        TextView touchNote = text(
+                "Double-tap the left movement stick to crouch (or dive in water); double-tap "
+                        + "sprint to jump. You can also show a dedicated crouch button above.",
+                12, 0xFF7D878D, false);
+        touchNote.setPadding(0, dp(2), 0, dp(4));
+        root.addView(touchNote);
+
         scaleRow = addSlider(root, "Button size", 70, 140,
                 prefs.getInt(LauncherSettings.KEY_CONTROL_SCALE, 100));
         opacityRow = addSlider(root, "Opacity", 20, 100,
@@ -734,6 +767,11 @@ public class GateActivity extends Activity {
                 .putString(LauncherSettings.KEY_RENDERER, LauncherSettings.RENDERER)
                 .putBoolean(LauncherSettings.KEY_FPS, fpsSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_CONTROLS, controlsSwitch.isChecked())
+                .putString(LauncherSettings.KEY_STEER_MODE,
+                        steerModeSpinner.getSelectedItemPosition() == 1 ? "analog" : "digital")
+                .putString(LauncherSettings.KEY_AIM_MODE,
+                        aimModeSpinner.getSelectedItemPosition() == 1 ? "free" : "lockon")
+                .putBoolean(LauncherSettings.KEY_CROUCH_BUTTON, crouchButtonSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_AUDIO, soundSwitch.isChecked())
                 .putInt(LauncherSettings.KEY_CONTROL_SCALE, scaleRow.get())
                 .putInt(LauncherSettings.KEY_CONTROL_OPACITY, opacityRow.get())

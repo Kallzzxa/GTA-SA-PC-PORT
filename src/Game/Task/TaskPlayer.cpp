@@ -28,6 +28,9 @@
 #include "../Audio/PC/GameAudioEvents.h"
 #include "../Peds/PlayerPed.h"
 #include "TaskAttack.h"
+#if defined(GTA_PORT) && defined(__ANDROID__)
+#include "port_android_touch.h"
+#endif
 #include "TaskJumpFall.h"
 #include "../Control/gamelogic.h"
 #include "../Maths/Maths.h"
@@ -546,7 +549,13 @@ void CTaskSimplePlayerOnFoot::ProcessPlayerWeapon(CPlayerPed *pPlayerPed)
         {
             if (!pPlayerPed->GetWeaponLockOnTarget())
             {
+#if defined(GTA_PORT) && defined(__ANDROID__)
+                bool bAllowLockOn = !CCamera::m_bUseMouse3rdPerson ||
+                                    (gPortTouchFrame.active && gPortTouchFrame.aimMode == PORT_AIM_LOCK_ON);
+                if (bAllowLockOn)
+#else
                 if (!CCamera::m_bUseMouse3rdPerson)
+#endif
                 {
                     // ME (#3296): libGTASA's nTargeting holds mobile's CPad::GetEnterTargeting() (touch and joypad
                     // lock-on widgets); PC tests the target press and the camera's byte here (lds9, 2026-11-21)
@@ -559,10 +568,16 @@ void CTaskSimplePlayerOnFoot::ProcessPlayerWeapon(CPlayerPed *pPlayerPed)
             }
             else
             {
+#if defined(GTA_PORT) && defined(__ANDROID__)
+                bool bMouseBreaksLock = CCamera::m_bUseMouse3rdPerson == true &&
+                                        !(gPortTouchFrame.active && gPortTouchFrame.aimMode == PORT_AIM_LOCK_ON);
+#else
+                bool bMouseBreaksLock = CCamera::m_bUseMouse3rdPerson == true;
+#endif
                 if (((CMaths::Abs(pPad->AimWeaponLeftRight(pPlayerPed)) > PLAYER_LOCKON_BREAK_AIM_STICK ||
                       CMaths::Abs(pPad->AimWeaponUpDown(pPlayerPed)) > PLAYER_LOCKON_BREAK_AIM_STICK) &&
                      !CGameLogic::IsCoopGameGoingOn()) ||
-                    !pPlayerPed->GetWeaponLockOnTarget() || CCamera::m_bUseMouse3rdPerson == true ||
+                    !pPlayerPed->GetWeaponLockOnTarget() || bMouseBreaksLock ||
                     (pPlayerPed->GetWeaponLockOnTarget() && pPlayerPed->GetWeaponLockOnTarget()->GetIsTypePed() &&
                      (!CPlayerPed::PedCanBeTargettedVehicleWise((CPed *)pPlayerPed->GetWeaponLockOnTarget()) ||
                       (!CLocalisation::KickingWhenDown() &&
@@ -624,7 +639,11 @@ void CTaskSimplePlayerOnFoot::ProcessPlayerWeapon(CPlayerPed *pPlayerPed)
         }
         else if (pPlayerPed->GetPlayerData()->m_bFreeAiming && pWeaponInfo->IsWeaponFlagSet(WEAPONINFO_CANAIM) &&
                  (pPad->ShiftTargetLeftJustDown() || pPad->ShiftTargetRightJustDown()) &&
-                 !CCamera::m_bUseMouse3rdPerson)
+                 (!CCamera::m_bUseMouse3rdPerson
+#if defined(GTA_PORT) && defined(__ANDROID__)
+                  || (gPortTouchFrame.active && gPortTouchFrame.aimMode == PORT_AIM_LOCK_ON)
+#endif
+                 ))
         {
             if (pPlayerPed->GetWeaponLockOnTarget())
             {

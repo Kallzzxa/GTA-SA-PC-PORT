@@ -30,7 +30,7 @@
 /* Bumped with build.gradle's versionName: the launcher shows the same string, so a
  * report can tell a new build from an old one at a glance. */
 #ifndef PORT_VERSION
-#define PORT_VERSION "1.0.8"
+#define PORT_VERSION "1.2.0"
 #endif
 
 /* The folder the player copies the PC game into (GateActivity checks it too). */
@@ -61,6 +61,8 @@ extern void PortMissionDismissPrompt(void);
 
 /* The cheat panel (src/Game/Control/cheat.cpp): a PC cheat code the game types for you. */
 extern void PortCheatRequest(const char *code);
+
+#include "../../../include/port_android_touch.h"
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetPaused(JNIEnv *env, jclass clazz, jboolean paused)
 {
@@ -119,6 +121,92 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativePadButton
     (void)env;
     (void)clazz;
     PortVirtualPadButton((int)button, down ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeSetTouchState(
+    JNIEnv *env, jclass clazz, jint heldMask, jint pedMoveX, jint pedMoveY, jint steerX, jint steerY, jint aimMode,
+    jint steerMode)
+{
+    (void)env;
+    (void)clazz;
+    __atomic_store_n(&gPortTouchRaw.pedMoveX, (int)pedMoveX, __ATOMIC_RELAXED);
+    __atomic_store_n(&gPortTouchRaw.pedMoveY, (int)pedMoveY, __ATOMIC_RELAXED);
+    __atomic_store_n(&gPortTouchRaw.steerX, (int)steerX, __ATOMIC_RELAXED);
+    __atomic_store_n(&gPortTouchRaw.steerY, (int)steerY, __ATOMIC_RELAXED);
+    __atomic_store_n(&gPortTouchRaw.aimMode, (int)aimMode, __ATOMIC_RELAXED);
+    __atomic_store_n(&gPortTouchRaw.steerMode, (int)steerMode, __ATOMIC_RELAXED);
+    __atomic_store_n(&gPortTouchRaw.heldMask, (int)heldMask, __ATOMIC_RELEASE);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeTouchPulse(JNIEnv *env, jclass clazz,
+                                                                                  jint eventId)
+{
+    int *target = NULL;
+
+    (void)env;
+    (void)clazz;
+    switch ((int)eventId) {
+    case PORT_PULSE_ATTACK_TAP:          target = &gPortTouchRaw.seqAttackTap; break;
+    case PORT_PULSE_ATTACK_DOUBLE_TAP:   target = &gPortTouchRaw.seqAttackDoubleTap; break;
+    case PORT_PULSE_PED_MOVE_DOUBLE_TAP: target = &gPortTouchRaw.seqPedMoveDoubleTap; break;
+    case PORT_PULSE_SPRINT_DOUBLE_TAP:   target = &gPortTouchRaw.seqSprintDoubleTap; break;
+    case PORT_PULSE_CROUCH_TAP:          target = &gPortTouchRaw.seqCrouchTap; break;
+    case PORT_PULSE_DIVE_TAP:            target = &gPortTouchRaw.seqDiveTap; break;
+    case PORT_PULSE_ENTER_CAR_TAP:       target = &gPortTouchRaw.seqEnterCarTap; break;
+    case PORT_PULSE_ACCEL_DOUBLE_TAP:    target = &gPortTouchRaw.seqAccelerateDoubleTap; break;
+    case PORT_PULSE_BRAKE_DOUBLE_TAP:    target = &gPortTouchRaw.seqBrakeDoubleTap; break;
+    case PORT_PULSE_TARGET_TAP:          target = &gPortTouchRaw.seqTargetTap; break;
+    case PORT_PULSE_VC_SHOOT_TAP:        target = &gPortTouchRaw.seqVcShootTap; break;
+    case PORT_PULSE_CAM_TOGGLE_TAP:      target = &gPortTouchRaw.seqCamToggleTap; break;
+    case PORT_PULSE_SKIP_CUTSCENE_TAP:   target = &gPortTouchRaw.seqSkipCutsceneTap; break;
+    case PORT_PULSE_SWAP_WEAPON_LEFT:    target = &gPortTouchRaw.seqSwapWeaponLeft; break;
+    case PORT_PULSE_SWAP_WEAPON_RIGHT:   target = &gPortTouchRaw.seqSwapWeaponRight; break;
+    case PORT_PULSE_RADIO_NEXT:          target = &gPortTouchRaw.seqRadioNext; break;
+    case PORT_PULSE_RADIO_PREV:          target = &gPortTouchRaw.seqRadioPrev; break;
+    case PORT_PULSE_SHIFT_TARGET_LEFT:   target = &gPortTouchRaw.seqShiftTargetLeft; break;
+    case PORT_PULSE_SHIFT_TARGET_RIGHT:  target = &gPortTouchRaw.seqShiftTargetRight; break;
+    case PORT_PULSE_YES_TAP:             target = &gPortTouchRaw.seqYesTap; break;
+    case PORT_PULSE_NO_TAP:              target = &gPortTouchRaw.seqNoTap; break;
+    case PORT_PULSE_ROCKET_TAP:          target = &gPortTouchRaw.seqRocketTap; break;
+    case PORT_PULSE_HYDRAULICS_TAP:      target = &gPortTouchRaw.seqHydraulicsTap; break;
+    default:
+        break;
+    }
+    if (target)
+        __atomic_add_fetch(target, 1, __ATOMIC_SEQ_CST);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeTouchTapToTarget(JNIEnv *env, jclass clazz,
+                                                                                        jfloat normX, jfloat normY)
+{
+    (void)env;
+    (void)clazz;
+    PortTouchPostTapToTarget((float)normX, (float)normY);
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeGetTouchSnapshot(JNIEnv *env, jclass clazz,
+                                                                                        jintArray outInts,
+                                                                                        jfloatArray outFloats)
+{
+    PortAndroidTouchSnapshot snap;
+    jint ints[4];
+    jfloat floats[3];
+
+    (void)clazz;
+    PortTouchGetSnapshot(&snap);
+    if (outInts && (*env)->GetArrayLength(env, outInts) >= 4) {
+        ints[0] = snap.flags;
+        ints[1] = snap.weaponType;
+        ints[2] = snap.enterCarIcon;
+        ints[3] = snap.enterCarHasArrow;
+        (*env)->SetIntArrayRegion(env, outInts, 0, 4, ints);
+    }
+    if (outFloats && (*env)->GetArrayLength(env, outFloats) >= 3) {
+        floats[0] = snap.enterCarAngle;
+        floats[1] = snap.sprintEnergy;
+        floats[2] = snap.vehicleSpeed;
+        (*env)->SetFloatArrayRegion(env, outFloats, 0, 3, floats);
+    }
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeCheat(JNIEnv *env, jclass clazz, jstring code)

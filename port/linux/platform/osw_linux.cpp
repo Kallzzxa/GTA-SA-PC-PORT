@@ -21,6 +21,7 @@
 
 #if defined(__ANDROID__)
 #include <SDL_system.h>
+#include "port_android_touch.h"
 #endif
 
 #include <execinfo.h>
@@ -65,8 +66,15 @@
 #include "Control/script.h"
 #include "Control/replay.h"
 #include "Core/Pools.h"
+#include "Core/Stats.h"
+#include "Core/ModelIds.h"
 #include "Peds/PlayerPed.h"
+#include "Peds/PedIntelligence.h"
+#include "Task/TaskPlayer.h"
 #include "Weapons/Weapon.h"
+#include "Weapons/WeaponInfo.h"
+#include "Vehicles/handlingMgr.h"
+#include "Vehicles/Automobile.h"
 #include "Animation/CutsceneMgr.h"
 #include "Task/TaskCarUtils.h"
 #include "Audio/AudioEngine.h"
@@ -1720,16 +1728,145 @@ static bool PortConversationPrompt()
     return false;
 }
 
+#if defined(__ANDROID__)
+PortAndroidTouchSnapshot gPortTouchSnapshot;
+PortAndroidTouchRawInput gPortTouchRaw;
+PortAndroidTouchFrame gPortTouchFrame;
+
+static PortAndroidTouchRawInput s_prevTouchRaw;
+static int s_lastSeqTapToTarget;
+static volatile float s_pendingTapTargetX, s_pendingTapTargetY;
+static volatile int s_pendingTapTargetSeq;
+
+extern "C" void PortTouchGetSnapshot(PortAndroidTouchSnapshot *out)
+{
+    if (!out)
+        return;
+    out->flags = __atomic_load_n(&gPortTouchSnapshot.flags, __ATOMIC_ACQUIRE);
+    out->weaponType = __atomic_load_n(&gPortTouchSnapshot.weaponType, __ATOMIC_RELAXED);
+    out->enterCarIcon = __atomic_load_n(&gPortTouchSnapshot.enterCarIcon, __ATOMIC_RELAXED);
+    out->enterCarHasArrow = __atomic_load_n(&gPortTouchSnapshot.enterCarHasArrow, __ATOMIC_RELAXED);
+    out->enterCarAngle = gPortTouchSnapshot.enterCarAngle;
+    out->sprintEnergy = gPortTouchSnapshot.sprintEnergy;
+    out->vehicleSpeed = gPortTouchSnapshot.vehicleSpeed;
+}
+
+extern "C" void PortTouchPostTapToTarget(float normX, float normY)
+{
+    s_pendingTapTargetX = normX;
+    s_pendingTapTargetY = normY;
+    __atomic_add_fetch(&s_pendingTapTargetSeq, 1, __ATOMIC_SEQ_CST);
+}
+
+static int PortConsumeSeq(const int *rawSeq, int *prevSeq)
+{
+    int cur = __atomic_load_n(rawSeq, __ATOMIC_SEQ_CST);
+    if (cur != *prevSeq) {
+        *prevSeq = cur;
+        return 1;
+    }
+    return 0;
+}
+
+extern "C" void PortTouchBeginFrame(void)
+{
+    int held = __atomic_load_n(&gPortTouchRaw.heldMask, __ATOMIC_ACQUIRE);
+    gPortTouchFrame.active = (held & PORT_INPUT_ACTIVE) ? 1 : 0;
+    gPortTouchFrame.prevHeld = gPortTouchFrame.held;
+    gPortTouchFrame.held = held;
+    gPortTouchFrame.pedMoveX = __atomic_load_n(&gPortTouchRaw.pedMoveX, __ATOMIC_RELAXED);
+    gPortTouchFrame.pedMoveY = __atomic_load_n(&gPortTouchRaw.pedMoveY, __ATOMIC_RELAXED);
+    gPortTouchFrame.steerX = __atomic_load_n(&gPortTouchRaw.steerX, __ATOMIC_RELAXED);
+    gPortTouchFrame.steerY = __atomic_load_n(&gPortTouchRaw.steerY, __ATOMIC_RELAXED);
+    gPortTouchFrame.aimMode = __atomic_load_n(&gPortTouchRaw.aimMode, __ATOMIC_RELAXED);
+    gPortTouchFrame.steerMode = __atomic_load_n(&gPortTouchRaw.steerMode, __ATOMIC_RELAXED);
+
+    gPortTouchFrame.justAttackTap = PortConsumeSeq(&gPortTouchRaw.seqAttackTap, &s_prevTouchRaw.seqAttackTap);
+    gPortTouchFrame.justAttackDoubleTap =
+        PortConsumeSeq(&gPortTouchRaw.seqAttackDoubleTap, &s_prevTouchRaw.seqAttackDoubleTap);
+    gPortTouchFrame.justPedMoveDoubleTap =
+        PortConsumeSeq(&gPortTouchRaw.seqPedMoveDoubleTap, &s_prevTouchRaw.seqPedMoveDoubleTap);
+    gPortTouchFrame.justSprintDoubleTap =
+        PortConsumeSeq(&gPortTouchRaw.seqSprintDoubleTap, &s_prevTouchRaw.seqSprintDoubleTap);
+    gPortTouchFrame.justCrouchTap = PortConsumeSeq(&gPortTouchRaw.seqCrouchTap, &s_prevTouchRaw.seqCrouchTap);
+    gPortTouchFrame.justDiveTap = PortConsumeSeq(&gPortTouchRaw.seqDiveTap, &s_prevTouchRaw.seqDiveTap);
+    gPortTouchFrame.justEnterCarTap = PortConsumeSeq(&gPortTouchRaw.seqEnterCarTap, &s_prevTouchRaw.seqEnterCarTap);
+    gPortTouchFrame.justAccelerateDoubleTap =
+        PortConsumeSeq(&gPortTouchRaw.seqAccelerateDoubleTap, &s_prevTouchRaw.seqAccelerateDoubleTap);
+    gPortTouchFrame.justBrakeDoubleTap =
+        PortConsumeSeq(&gPortTouchRaw.seqBrakeDoubleTap, &s_prevTouchRaw.seqBrakeDoubleTap);
+    gPortTouchFrame.justTargetTap = PortConsumeSeq(&gPortTouchRaw.seqTargetTap, &s_prevTouchRaw.seqTargetTap);
+    gPortTouchFrame.justVcShootTap = PortConsumeSeq(&gPortTouchRaw.seqVcShootTap, &s_prevTouchRaw.seqVcShootTap);
+    gPortTouchFrame.justCamToggleTap = PortConsumeSeq(&gPortTouchRaw.seqCamToggleTap, &s_prevTouchRaw.seqCamToggleTap);
+    gPortTouchFrame.justSkipCutsceneTap =
+        PortConsumeSeq(&gPortTouchRaw.seqSkipCutsceneTap, &s_prevTouchRaw.seqSkipCutsceneTap);
+    gPortTouchFrame.justSwapWeaponLeft =
+        PortConsumeSeq(&gPortTouchRaw.seqSwapWeaponLeft, &s_prevTouchRaw.seqSwapWeaponLeft);
+    gPortTouchFrame.justSwapWeaponRight =
+        PortConsumeSeq(&gPortTouchRaw.seqSwapWeaponRight, &s_prevTouchRaw.seqSwapWeaponRight);
+    gPortTouchFrame.justRadioNext = PortConsumeSeq(&gPortTouchRaw.seqRadioNext, &s_prevTouchRaw.seqRadioNext);
+    gPortTouchFrame.justRadioPrev = PortConsumeSeq(&gPortTouchRaw.seqRadioPrev, &s_prevTouchRaw.seqRadioPrev);
+    gPortTouchFrame.justShiftTargetLeft =
+        PortConsumeSeq(&gPortTouchRaw.seqShiftTargetLeft, &s_prevTouchRaw.seqShiftTargetLeft);
+    gPortTouchFrame.justShiftTargetRight =
+        PortConsumeSeq(&gPortTouchRaw.seqShiftTargetRight, &s_prevTouchRaw.seqShiftTargetRight);
+    gPortTouchFrame.justYesTap = PortConsumeSeq(&gPortTouchRaw.seqYesTap, &s_prevTouchRaw.seqYesTap);
+    gPortTouchFrame.justNoTap = PortConsumeSeq(&gPortTouchRaw.seqNoTap, &s_prevTouchRaw.seqNoTap);
+    gPortTouchFrame.justRocketTap = PortConsumeSeq(&gPortTouchRaw.seqRocketTap, &s_prevTouchRaw.seqRocketTap);
+    gPortTouchFrame.justHydraulicsTap =
+        PortConsumeSeq(&gPortTouchRaw.seqHydraulicsTap, &s_prevTouchRaw.seqHydraulicsTap);
+
+    int tapSeq = __atomic_load_n(&s_pendingTapTargetSeq, __ATOMIC_SEQ_CST);
+    if (tapSeq != s_lastSeqTapToTarget) {
+        s_lastSeqTapToTarget = tapSeq;
+        gPortTouchFrame.justTapToTarget = 1;
+        gPortTouchFrame.tapToTargetX = s_pendingTapTargetX * RsGlobal.screenWidth;
+        gPortTouchFrame.tapToTargetY = s_pendingTapTargetY * RsGlobal.screenHeight;
+    } else {
+        gPortTouchFrame.justTapToTarget = 0;
+    }
+}
+
+static int PortVehicleIconFor(CVehicle *vehicle)
+{
+    if (!vehicle)
+        return PORT_ENTER_ICON_CAR;
+    int model = vehicle->GetModelIndex();
+    int vtype = vehicle->GetVehicleType();
+    if (model == MODEL_VORTEX)
+        return PORT_ENTER_ICON_BOAT;
+    if (vtype == VEHICLE_TYPE_CAR && (vehicle->hFlagsLocal & HF_HYDRAULICS_INSTALLED))
+        return PORT_ENTER_ICON_HYDRAULICS;
+    switch (vtype) {
+    case VEHICLE_TYPE_MONSTERTRUCK: return PORT_ENTER_ICON_MONSTERTRUCK;
+    case VEHICLE_TYPE_QUADBIKE:
+    case VEHICLE_TYPE_BIKE:         return PORT_ENTER_ICON_BIKE;
+    case VEHICLE_TYPE_HELI:         return PORT_ENTER_ICON_CHOPPER;
+    case VEHICLE_TYPE_PLANE:
+    case VEHICLE_TYPE_FAKE_PLANE:   return PORT_ENTER_ICON_PLANE;
+    case VEHICLE_TYPE_BOAT:         return PORT_ENTER_ICON_BOAT;
+    case VEHICLE_TYPE_TRAIN:        return PORT_ENTER_ICON_TRAIN;
+    case VEHICLE_TYPE_BMX:          return PORT_ENTER_ICON_BICYCLE;
+    default:                        return PORT_ENTER_ICON_CAR;
+    }
+}
+#endif
+
 // Whether an enterable vehicle is close enough for the mobile enter-car widget:
 // the game's own enter search (CPlayerInfo::FindClosestCarSectorList) accepts a
 // vehicle centre within 10 m with a reachable nearest door; the widget uses the
 // door itself, within 3.2 m, so it only appears beside a car (not across an alley
 // from a bicycle), matching mobile's contextual WIDGET_ENTER_CAR.
-static bool PortNearEnterableVehicle(CPlayerPed *ped)
+static bool PortFindNearestEnterableVehicle(CPlayerPed *ped, CVehicle **outVehicle, CVector *outDoorPos)
 {
+    if (outVehicle)
+        *outVehicle = NULL;
     if (!ped || FindPlayerVehicle(0))
         return false;
     CVehiclePool &pool = CPools::GetVehiclePool();
+    float bestDist = 3.21f;
+    CVehicle *bestVeh = NULL;
+    CVector bestDoor;
     for (Int32 i = pool.GetSize() - 1; i >= 0; i--) {
         CVehicle *vehicle = pool.GetSlot(i);
         if (!vehicle || !vehicle->CanBeDriven() || vehicle->GetStatus() == STATUS_WRECKED)
@@ -1743,10 +1880,25 @@ static bool PortNearEnterableVehicle(CPlayerPed *ped)
             continue;
         CVector doorDiff = doorPos - ped->GetPosition();
         doorDiff.z = 0.0f;
-        if (doorDiff.Magnitude() <= 3.2f)
-            return true;
+        float dist = doorDiff.Magnitude();
+        if (dist <= 3.2f && dist < bestDist) {
+            bestDist = dist;
+            bestVeh = vehicle;
+            bestDoor = doorPos;
+        }
     }
-    return false;
+    if (!bestVeh)
+        return false;
+    if (outVehicle)
+        *outVehicle = bestVeh;
+    if (outDoorPos)
+        *outDoorPos = bestDoor;
+    return true;
+}
+
+static bool PortNearEnterableVehicle(CPlayerPed *ped)
+{
+    return PortFindNearestEnterableVehicle(ped, NULL, NULL);
 }
 
 // The minimap's tap, as mobile San Andreas has: a touch on the radar sets the
@@ -2232,13 +2384,10 @@ int main(int argc, char **argv)
             if (trace && gGameState != lastState)
                 fprintf(stderr, "game state %u\n", (unsigned)(lastState = gGameState));
 #if defined(__ANDROID__)
-            // The on-screen pad follows the game: on foot, in a vehicle, or in a menu. Only changes cross into Java;
-            // SDL_AndroidSendMessage posts them to GameActivity.onUnhandledMessage.
+            // The on-screen pad follows the game: on foot, in a vehicle, or in a menu.
+            // Populate the full Android touch snapshot (matching gtasa-android-matching widgets)
+            // and notify GameActivity whenever contextual flags or icons change.
             {
-                // Keep the phone in console mode even if a copied gta_sa.set or the game's
-                // own menu says mouse: the overlay only speaks the pad's language. The
-                // camera still reads the mouse, which is how the drag reaches it; mouse
-                // steering and flying are off so a drag turns the head, not the car.
                 if (FrontEndMenuManager.m_ControlMethod != CONTROL_METHOD_JOYPAD ||
                     !CCamera::m_bUseMouse3rdPerson || CVehicle::m_bEnableMouseSteering ||
                     CVehicle::m_bEnableMouseFlying) {
@@ -2248,39 +2397,169 @@ int main(int argc, char **argv)
                     CVehicle::m_bEnableMouseFlying = false;
                 }
                 static int padState = -1;
-                int now = 0;
+                static int lastWeapon = -1;
+                static int lastEnterIcon = -1;
+
+                int flags = 0;
+                int weaponType = 0;
+                int enterCarIcon = PORT_ENTER_ICON_CAR;
+                int enterCarHasArrow = 0;
+                float enterCarAngle = 0.0f;
+                float sprintEnergy = 1.0f;
+                float vehicleSpeed = 0.0f;
+
                 CPlayerPed *playerPed = gGameState == GS_PLAYING_GAME ? FindPlayerPed(0) : NULL;
-                if (gGameState == GS_PLAYING_GAME && FindPlayerVehicle(0))
-                    now |= 1;
+                CVehicle *playerVeh = gGameState == GS_PLAYING_GAME ? FindPlayerVehicle(0) : NULL;
+                bool cutscene = CCutsceneMgr::IsCutsceneRunning() || CCutsceneMgr::IsCutsceneProcessing();
+
+                if (playerVeh)
+                    flags |= PORT_TOUCH_IN_VEHICLE;
                 if (gGameState == GS_FRONTEND || FrontEndMenuManager.m_field5c)
-                    now |= 2;
-                // the map screen: Circle marks the waypoint there, as on the pad
+                    flags |= PORT_TOUCH_FRONTEND;
                 if (gGameState == GS_FRONTEND && PortIsMapScreen())
-                    now |= 4;
-                // a conversation is waiting for D-pad right (yes) or left (no)
+                    flags |= PORT_TOUCH_MAP_SCREEN;
                 if (gGameState == GS_PLAYING_GAME && PortConversationPrompt())
-                    now |= 8;
-                // spawned and controllable: gameplay widgets exist only here, never
-                // over loading, menus, or a cutscene (the intro caption included)
+                    flags |= PORT_TOUCH_CONVERSATION;
+                if (cutscene)
+                    flags |= PORT_TOUCH_CUTSCENE;
+
+                bool controlsDisabled = CPad::GetPad(0)->DisablePlayerControls != 0;
+                if (controlsDisabled)
+                    flags |= PORT_TOUCH_DISABLED;
+
                 bool inGame = gGameState == GS_PLAYING_GAME && playerPed &&
                               !FrontEndMenuManager.m_field5c && !CLoadingScreen::IsActive() &&
-                              !CCutsceneMgr::IsCutsceneRunning() &&
-                              !CCutsceneMgr::IsCutsceneProcessing();
+                              !cutscene;
                 if (inGame)
-                    now |= 16;
-                // beside an enterable vehicle: the enter-car widget's context
-                if (inGame && PortNearEnterableVehicle(playerPed))
-                    now |= 32;
-                // a gun in hand: the scope/targeting widget replaces the fist, and
-                // the fire widget exists only while aiming (mobile targeting)
-                if (inGame && playerPed->GetWeapon()) {
-                    eWeaponType weapon = playerPed->GetWeapon()->GetWeaponType();
-                    if (weapon >= WEAPONTYPE_PISTOL && weapon <= WEAPONTYPE_MINIGUN)
-                        now |= 64;
+                    flags |= PORT_TOUCH_IN_GAME;
+
+                if (inGame) {
+                    // Sprint stamina ratio [0..1] (WidgetButtonSprint.cpp)
+                    float maxSprint = CStats::GetFatAndMuscleModifier(STAT_MODIFIER_SPRINT_ENERGY);
+                    float minSprint = -150.0f;
+                    if (maxSprint > minSprint) {
+                        sprintEnergy = (playerPed->GetPlayerData()->m_fSprintEnergy - minSprint) /
+                                       (maxSprint - minSprint);
+                        if (sprintEnergy < 0.0f) sprintEnergy = 0.0f;
+                        if (sprintEnergy > 1.0f) sprintEnergy = 1.0f;
+                    }
+
+                    if (playerPed->GetPedIntelligence()->GetTaskJetPack())
+                        flags |= PORT_TOUCH_JETPACK;
+                    if (playerPed->GetPedIntelligence()->GetUsingParachute())
+                        flags |= PORT_TOUCH_PARACHUTING;
+                    if (playerPed->m_nPedFlags.bIsDucking)
+                        flags |= PORT_TOUCH_IS_DUCKING;
+
+                    if (CTaskSimpleSwim *swim = playerPed->GetPedIntelligence()->GetTaskSwim()) {
+                        flags |= PORT_TOUCH_SWIMMING;
+                        if (swim->m_nSwimState == SWIM_UNDERWATER)
+                            flags |= PORT_TOUCH_UNDERWATER;
+                    }
+
+                    if (playerPed->GetWeapon()) {
+                        eWeaponType wt = playerPed->GetWeapon()->GetWeaponType();
+                        weaponType = (int)wt;
+                        if (wt == WEAPONTYPE_SNIPERRIFLE || wt == WEAPONTYPE_ROCKETLAUNCHER ||
+                            wt == WEAPONTYPE_ROCKETLAUNCHER_HS || wt == WEAPONTYPE_CAMERA ||
+                            wt == WEAPONTYPE_NIGHTVISION || wt == WEAPONTYPE_INFRARED) {
+                            flags |= PORT_TOUCH_USES_TARGET_BTN;
+                        }
+                        if (wt == WEAPONTYPE_SNIPERRIFLE || wt == WEAPONTYPE_CAMERA)
+                            flags |= PORT_TOUCH_ZOOM_WEAPON;
+                    }
+
+                    bool isTargeting = TheCamera.Using1stPersonWeaponMode() ||
+                                       TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_AIMWEAPON ||
+                                       playerPed->GetWeaponLockOnTarget() != NULL ||
+                                       playerPed->GetPlayerData()->m_bFreeAiming;
+                    if (isTargeting)
+                        flags |= PORT_TOUCH_TARGETING;
+
+                    if (!playerVeh) {
+                        if (flags & PORT_TOUCH_JETPACK) {
+                            enterCarIcon = PORT_ENTER_ICON_JETPACK;
+                            flags |= PORT_TOUCH_NEAR_VEHICLE;
+                        } else {
+                            CVehicle *nearVeh = NULL;
+                            CVector doorPos;
+                            if (PortFindNearestEnterableVehicle(playerPed, &nearVeh, &doorPos)) {
+                                flags |= PORT_TOUCH_NEAR_VEHICLE;
+                                enterCarIcon = PortVehicleIconFor(nearVeh);
+                                CVector delta = playerPed->GetPosition() - doorPos;
+                                CVector xformed(DotProduct(delta, TheCamera.GetRight()),
+                                                DotProduct(delta, TheCamera.GetForward()), 0.0f);
+                                if (xformed.x != 0.0f || xformed.y != 0.0f) {
+                                    enterCarAngle = atan2f(xformed.y, xformed.x);
+                                    enterCarHasArrow = 1;
+                                }
+                            }
+                        }
+                    } else {
+                        enterCarIcon = PortVehicleIconFor(playerVeh);
+                        int vtype = playerVeh->GetVehicleType();
+                        int model = playerVeh->GetModelIndex();
+                        bool isDriver = playerVeh->IsDriver(playerPed);
+                        if (!isDriver)
+                            flags |= PORT_TOUCH_VEHICLE_PASSENGER;
+                        if (vtype == VEHICLE_TYPE_BIKE || vtype == VEHICLE_TYPE_BMX || vtype == VEHICLE_TYPE_QUADBIKE)
+                            flags |= PORT_TOUCH_IS_BIKE_OR_BMX;
+                        if (vtype == VEHICLE_TYPE_PLANE || vtype == VEHICLE_TYPE_HELI ||
+                            vtype == VEHICLE_TYPE_BOAT || vtype == VEHICLE_TYPE_FAKE_PLANE)
+                            flags |= PORT_TOUCH_IS_AIRCRAFT_OR_BOAT;
+
+                        vehicleSpeed = DotProduct(playerVeh->GetSpeed(CVector(0.0f, 0.0f, 0.0f)),
+                                                  playerVeh->GetMatrix().GetForward()) /
+                                       0.02f;
+
+                        if (isDriver && vtype != VEHICLE_TYPE_HELI && vtype != VEHICLE_TYPE_PLANE &&
+                            vtype != VEHICLE_TYPE_TRAIN && vtype != VEHICLE_TYPE_BOAT &&
+                            CWorld::Players[0].pRemoteVehicle == NULL) {
+                            flags |= PORT_TOUCH_CAN_HORN;
+                        }
+                        if (playerVeh->hFlagsLocal & HF_HYDRAULICS_INSTALLED)
+                            flags |= PORT_TOUCH_HAS_HYDRAULICS;
+                        if ((vtype == VEHICLE_TYPE_CAR || vtype == VEHICLE_TYPE_MONSTERTRUCK) &&
+                            playerVeh->m_nNitroBoosts != 0)
+                            flags |= PORT_TOUCH_HAS_NITRO;
+
+                        // Drive-by SMG in car/bike (Pad.cpp:866)
+                        if (vtype != VEHICLE_TYPE_HELI && vtype != VEHICLE_TYPE_PLANE &&
+                            vtype != VEHICLE_TYPE_BOAT && vtype != VEHICLE_TYPE_TRAIN &&
+                            model != MODEL_FIRETRUK && model != MODEL_SWATVAN &&
+                            playerPed->GetWeapon() && playerPed->GetWeapon()->m_nAmmoTotal > 0) {
+                            CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(
+                                playerPed->GetWeapon()->GetWeaponType(), WEAPONSKILL_STD);
+                            if (wi && wi->m_nWeaponSlot == WEAPONSLOT_TYPE_SMG)
+                                flags |= PORT_TOUCH_CAN_DRIVEBY;
+                        }
+
+                        // Vehicle weapons (air gun, tank/firetruck/swatvan/rustler/hydra/hunter)
+                        if (vtype == VEHICLE_TYPE_PLANE || vtype == VEHICLE_TYPE_HELI) {
+                            if (model == MODEL_HUNTER || model == MODEL_HYDRA || model == MODEL_SEASPAR ||
+                                model == MODEL_RUSTLER || model == MODEL_RCBARON)
+                                flags |= PORT_TOUCH_HAS_AIR_GUN;
+                            if (model == MODEL_HUNTER || model == MODEL_HYDRA)
+                                flags |= PORT_TOUCH_HAS_ROCKETS;
+                        } else if (model == MODEL_RHINO || model == MODEL_FIRETRUK || model == MODEL_SWATVAN) {
+                            flags |= PORT_TOUCH_HAS_CAR_GUN;
+                        }
+                    }
                 }
-                if (now != padState) {
-                    padState = now;
-                    SDL_AndroidSendMessage(0x8001, now);
+
+                gPortTouchSnapshot.weaponType = weaponType;
+                gPortTouchSnapshot.enterCarIcon = enterCarIcon;
+                gPortTouchSnapshot.enterCarHasArrow = enterCarHasArrow;
+                gPortTouchSnapshot.enterCarAngle = enterCarAngle;
+                gPortTouchSnapshot.sprintEnergy = sprintEnergy;
+                gPortTouchSnapshot.vehicleSpeed = vehicleSpeed;
+                __atomic_store_n(&gPortTouchSnapshot.flags, flags, __ATOMIC_RELEASE);
+
+                if (flags != padState || weaponType != lastWeapon || enterCarIcon != lastEnterIcon) {
+                    padState = flags;
+                    lastWeapon = weaponType;
+                    lastEnterIcon = enterCarIcon;
+                    SDL_AndroidSendMessage(0x8001, flags);
                 }
             }
 #endif

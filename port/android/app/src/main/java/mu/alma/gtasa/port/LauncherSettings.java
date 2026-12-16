@@ -19,6 +19,9 @@ final class LauncherSettings {
     static final String KEY_SHADOWS = "shadows";
     static final String KEY_FRAME_LIMIT = "frame_limit";
     static final String KEY_HUD_SCALE = "hud_scale";
+    static final String KEY_STEER_MODE = "steer_mode";
+    static final String KEY_AIM_MODE = "aim_mode";
+    static final String KEY_CROUCH_BUTTON = "crouch_button";
 
     static final String DEFAULT_DIR = "/storage/emulated/0/GTA-SA";
     static final String DEFAULT_SHADOWS = "low";
@@ -28,6 +31,8 @@ final class LauncherSettings {
     // 130% restores the HUD's old presence: 1.0.7's proportional scale un-stretched the
     // radar but shrank every element's width to 2.41/3.75 of the stretched original
     static final String DEFAULT_HUD_SCALE = "1.30";
+    static final String DEFAULT_STEER_MODE = "digital";
+    static final String DEFAULT_AIM_MODE = "lockon";
     static final String RENDERER = "gles2";
 
     private LauncherSettings() {

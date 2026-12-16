@@ -2889,3 +2889,110 @@ void CPlayerPed::HandlePlayerBreath(bool bUnderwater, float fRate)
     }
     GetPlayerData()->m_bRequireHandleBreath = false;
 }
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+static bool PortGetTouchDistance(float fTapX, float fTapY, float fMinTouchDistance, CVector ScreenCoorsHead,
+                                 CVector ScreenCoorsFeet, float *pfDistanceOut)
+{
+    if (ScreenCoorsHead.y > ScreenCoorsFeet.y)
+    {
+        float tmp = ScreenCoorsHead.y;
+        ScreenCoorsHead.y = ScreenCoorsFeet.y;
+        ScreenCoorsFeet.y = tmp;
+    }
+    if (ScreenCoorsHead.x > ScreenCoorsFeet.x)
+    {
+        float tmp = ScreenCoorsHead.x;
+        ScreenCoorsHead.x = ScreenCoorsFeet.x;
+        ScreenCoorsFeet.x = tmp;
+    }
+    ScreenCoorsHead.x -= fMinTouchDistance * 0.5f;
+    ScreenCoorsHead.y -= fMinTouchDistance * 0.5f;
+    ScreenCoorsFeet.x += fMinTouchDistance * 0.5f;
+    ScreenCoorsFeet.y += fMinTouchDistance * 0.5f;
+
+    if (ScreenCoorsHead.x < fTapX && ScreenCoorsHead.y < fTapY && ScreenCoorsFeet.x > fTapX &&
+        ScreenCoorsFeet.y > fTapY)
+    {
+        if (pfDistanceOut)
+        {
+            CVector vecMidpoint = (ScreenCoorsHead + ScreenCoorsFeet) * 0.5f;
+            *pfDistanceOut = (vecMidpoint - CVector(fTapX, fTapY, 0.0f)).Magnitude();
+            return true;
+        }
+    }
+    return false;
+}
+
+void CPlayerPed::HandleTapToTarget(float fTapX, float fTapY)
+{
+    if (!GetWeapon())
+        return;
+
+    float fMinTouchDistancePed = RsGlobal.screenWidth * 0.06f;
+    float fMinTouchDistanceCar = RsGlobal.screenHeight * 0.125f;
+    float fBestScore = 0.0f;
+    CEntity *pTargetEntity = NULL;
+    CWeaponInfo *pWeaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->GetWeaponType(), GetWeaponSkill());
+    eFireType FireType = pWeaponInfo->GetWeaponFireType();
+    float fTargetRange = pWeaponInfo->GetTargetRange();
+
+    CPedPool &PedPool = CPools::GetPedPool();
+    int32 nPoolSize = PedPool.GetSize();
+    for (int ndx = 0; ndx < nPoolSize; ndx++)
+    {
+        CPed *pPed = PedPool.GetSlot(ndx);
+        if (pPed == NULL || pPed == this || pPed->m_nPedFlags.bNeverEverTargetThisPed ||
+            pPed->GetPedState() == PED_DIE || pPed->GetPedState() == PED_DEAD)
+            continue;
+
+        if (pPed->GetPedState() == PED_DRIVING || pPed->GetPedState() == PED_PASSENGER)
+        {
+            if (pPed->m_pMyVehicle == NULL || (pPed->m_pMyVehicle->GetVehicleType() != VEHICLE_TYPE_BIKE &&
+                                               pPed->m_pMyVehicle->GetVehicleType() != VEHICLE_TYPE_BMX))
+                continue;
+        }
+
+        if (pPed->GetPedType() != PEDTYPE_GANG2 && FireType == FIRETYPE_MELEE &&
+            GetWeapon()->GetWeaponType() != WEAPONTYPE_KATANA && GetWeapon()->GetWeaponType() != WEAPONTYPE_KNIFE)
+            continue;
+
+        CVector2D vecPedToPlayer(pPed->GetPosition().x - GetPosition().x, pPed->GetPosition().y - GetPosition().y);
+        float fDistancePedToPlayer = vecPedToPlayer.Magnitude();
+        if (fDistancePedToPlayer > fTargetRange)
+            continue;
+
+        CVector vecPedHead(0.0f, 0.0f, 0.0f);
+        CVector vecPedFeet(0.0f, 0.0f, 0.0f);
+        pPed->GetHeadAndFootPositions(vecPedHead, vecPedFeet, true);
+
+        CVector vecScreenCoorsHead(0.0f, 0.0f, 0.0f);
+        CVector vecScreenCoorsFeet(0.0f, 0.0f, 0.0f);
+        if (CSprite::CalcScreenCoors(vecPedHead, &vecScreenCoorsHead, NULL, NULL, true, true) &&
+            CSprite::CalcScreenCoors(vecPedFeet, &vecScreenCoorsFeet, NULL, NULL, true, true))
+        {
+            float fMinTouchDistance = pPed->GetPedState() == PED_DRIVING ? fMinTouchDistanceCar : fMinTouchDistancePed;
+            float fTouchDistance = 0.0f;
+            if (PortGetTouchDistance(fTapX, fTapY, fMinTouchDistance, vecScreenCoorsHead, vecScreenCoorsFeet,
+                                     &fTouchDistance))
+            {
+                float fDistanceScore = 1.0f - CMaths::Min(fDistancePedToPlayer / 35.0f, 1.0f);
+                float fTouchScore = 1.0f - CMaths::Min(fTouchDistance / (RsGlobal.screenWidth * 0.15f), 1.0f);
+                float fTotalScore = fDistanceScore * 0.35f + fTouchScore * 0.65f;
+                if (fTotalScore >= fBestScore)
+                {
+                    fBestScore = fTotalScore;
+                    pTargetEntity = pPed;
+                }
+            }
+        }
+    }
+
+    if (pTargetEntity && pTargetEntity != GetWeaponLockOnTarget())
+    {
+        GetPlayerData()->m_bDontAllowWeaponChange = true;
+        SetWeaponLockOnTarget(pTargetEntity);
+        AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_TIMER_COUNT, 0.0f, 1.0f);
+    }
+}
+#endif

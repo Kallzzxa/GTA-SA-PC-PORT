@@ -114,4 +114,7 @@ public:
     Int32 GetWantedLevel() { return GetPlayerWanted()->GetWantedLevel(); }
     // libGTASA's DWARF declares this (PlayerPed.h:127); no libGTASA unit defines it: a payment (#3499)
     void DebugMarkVisiblePeds();
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    void HandleTapToTarget(float fTapX, float fTapY);
+#endif
 };

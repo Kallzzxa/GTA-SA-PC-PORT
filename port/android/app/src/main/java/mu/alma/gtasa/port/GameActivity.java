@@ -67,7 +67,13 @@ public class GameActivity extends SDLActivity {
                     prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100) / 100f,
                     prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_X, false),
                     prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false),
-                    hudScale(prefs));
+                    hudScale(prefs),
+                    prefs.getString(LauncherSettings.KEY_DIR, LauncherSettings.DEFAULT_DIR),
+                    "analog".equals(prefs.getString(LauncherSettings.KEY_STEER_MODE,
+                            LauncherSettings.DEFAULT_STEER_MODE)),
+                    "free".equals(prefs.getString(LauncherSettings.KEY_AIM_MODE,
+                            LauncherSettings.DEFAULT_AIM_MODE)),
+                    prefs.getBoolean(LauncherSettings.KEY_CROUCH_BUTTON, false));
             mLayout.addView(controls,
                     new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
@@ -146,11 +152,8 @@ public class GameActivity extends SDLActivity {
     @Override
     protected boolean onUnhandledMessage(int command, Object param) {
         if (command == COMMAND_USER + 1 && param instanceof Integer) {
-            int state = (Integer) param;
             if (controls != null)
-                controls.setGameState((state & 1) != 0, (state & 2) != 0, (state & 4) != 0,
-                        (state & 8) != 0, (state & 16) != 0, (state & 32) != 0,
-                        (state & 64) != 0);
+                controls.refreshFromGameSnapshot();
             return true;
         }
         // The game reports a failed mission: (failures << 1) | skipAvailable, or

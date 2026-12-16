@@ -15,6 +15,9 @@
 #include "../Core/ModelIds.h"
 // the original's file works out Camera.h and handlingMgr.h's constants at startup (84c020-84c0c0, #383)
 #include "../Vehicles/handlingMgr.h"
+#if defined(GTA_PORT) && defined(__ANDROID__)
+#include "port_android_touch.h"
+#endif
 
 static bool bEverythingRemoved;
 int32 CCutsceneMgr::ms_numAppendObjectNames;
@@ -170,6 +173,10 @@ void CCutsceneMgr::Update()
 
 bool CCutsceneMgr::IsCutsceneSkipButtonBeingPressed()
 {
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justSkipCutsceneTap)
+        return true;
+#endif
     if (CPad::GetPad(0)->ButtonCrossJustDown() || CPad::GetPad(0)->GetLeftMouseButtonJustDown() ||
         CPad::GetPad(0)->GetReturnJustDown() || CPad::GetPad(0)->GetKeyJustDown(' ') || !isForegroundWindow())
         return true;

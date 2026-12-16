@@ -15,6 +15,140 @@
 #include "../skeleton/skeleton.h"
 #include "../win/win.h"
 #include "Camera.h"
+#if defined(GTA_PORT) && defined(__ANDROID__)
+#include "../Core/ModelIds.h"
+#include "../Vehicles/handlingMgr.h"
+#include "../Weapons/Weapon.h"
+#include "../Weapons/WeaponInfo.h"
+#include "port_android_touch.h"
+
+static bool s_bWheelie;
+static float s_fStartWheelieTimer;
+static float s_fWheelieResetTimer;
+static bool s_bStoppie;
+static float s_fStartStoppieTimer;
+static float s_fBikeStickY;
+static bool s_bApplyGas;
+static bool s_bApplyBrake;
+static bool s_bUsingHandbrakeOverride;
+
+static int PortTouchWeaponUsesAttackButton(CPed *pPed)
+{
+    if (pPed && pPed->GetWeapon())
+    {
+        switch (pPed->GetWeapon()->GetWeaponType())
+        {
+        case WEAPONTYPE_GRENADE:
+        case WEAPONTYPE_TEARGAS:
+        case WEAPONTYPE_MOLOTOV:
+        case WEAPONTYPE_FLAMETHROWER:
+        case WEAPONTYPE_REMOTE_SATCHEL_CHARGE:
+        case WEAPONTYPE_SPRAYCAN:
+        case WEAPONTYPE_EXTINGUISHER:
+            return 1;
+        case WEAPONTYPE_DETONATOR:
+        case WEAPONTYPE_NIGHTVISION:
+        case WEAPONTYPE_INFRARED:
+            return 2;
+        default:
+            break;
+        }
+    }
+    return 0;
+}
+
+static bool PortTouchWeaponUsesTargetingButton(CPed *pPed)
+{
+    if (pPed && pPed->GetWeapon())
+    {
+        switch (pPed->GetWeapon()->GetWeaponType())
+        {
+        case WEAPONTYPE_SNIPERRIFLE:
+        case WEAPONTYPE_ROCKETLAUNCHER:
+        case WEAPONTYPE_ROCKETLAUNCHER_HS:
+        case WEAPONTYPE_CAMERA:
+        case WEAPONTYPE_NIGHTVISION:
+        case WEAPONTYPE_INFRARED:
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
+static bool PortTouchIsMelee(CPed *pPed)
+{
+    if (!pPed || !pPed->GetWeapon())
+        return true;
+    CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(pPed->GetWeapon()->GetWeaponType(), WEAPONSKILL_STD);
+    return wi && wi->GetWeaponFireType() == FIRETYPE_MELEE;
+}
+
+static void PortTouchUpdateBikeStunts()
+{
+    s_fBikeStickY = 0.0f;
+    CVehicle *pVeh = FindPlayerVehicle(0);
+    CPlayerPed *pPlayer = FindPlayerPed(0);
+    if (!pVeh || !pPlayer ||
+        (pVeh->GetVehicleType() != VEHICLE_TYPE_BMX && pVeh->GetVehicleType() != VEHICLE_TYPE_BIKE))
+    {
+        s_bWheelie = false;
+        s_bStoppie = false;
+        s_fStartWheelieTimer = 0.0f;
+        s_fWheelieResetTimer = 0.0f;
+        s_fStartStoppieTimer = 0.0f;
+        return;
+    }
+
+    float fSpeed = DotProduct(pVeh->GetSpeed(CVector(0.0f, 0.0f, 0.0f)), pVeh->GetMatrix().GetForward()) / 0.02f;
+    if (ABS(fSpeed) < 0.42f)
+        fSpeed = 0.0f;
+
+    if (fSpeed > 15.0f && gPortTouchFrame.justAccelerateDoubleTap)
+    {
+        s_bWheelie = true;
+        s_fStartWheelieTimer = 0.0f;
+    }
+    if (s_bWheelie)
+        s_fStartWheelieTimer += CTimer::GetTimeStepInSeconds();
+    if (s_bWheelie && (gPortTouchFrame.held & PORT_INPUT_ACCELERATE))
+    {
+        if (pPlayer->GetMatrix().GetForward().z < 0.5f)
+            s_fBikeStickY = 128.0f;
+        if (pPlayer->GetMatrix().GetForward().z < 0.2f)
+        {
+            s_fWheelieResetTimer += CTimer::GetTimeStepInSeconds();
+            if (s_fWheelieResetTimer > 1.5f)
+                s_bWheelie = false;
+        }
+        else
+            s_fWheelieResetTimer = 0.0f;
+    }
+    else if (s_fStartWheelieTimer > 0.2f)
+    {
+        s_bWheelie = false;
+        s_fWheelieResetTimer = 0.0f;
+    }
+
+    if (gPortTouchFrame.justBrakeDoubleTap)
+    {
+        s_bStoppie = true;
+        s_fStartStoppieTimer = 0.0f;
+    }
+    if (s_bStoppie)
+        s_fStartStoppieTimer += CTimer::GetTimeStepInSeconds();
+    if (s_bStoppie && (gPortTouchFrame.held & PORT_INPUT_BRAKE))
+    {
+        if (pPlayer->GetMatrix().GetForward().z > -0.5f)
+            s_fBikeStickY = -128.0f;
+    }
+    else if (s_fStartStoppieTimer > 0.2f)
+    {
+        s_bStoppie = false;
+    }
+}
+#endif
 
 // Android's (Pad.cpp:55)
 #define MAX_PADS 2
@@ -500,6 +634,23 @@ int16 CPad::GetSteeringLeftRight()
     if (DisablePlayerControls)
         return 0;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        int16 touchSteer = 0;
+        if (gPortTouchFrame.held & PORT_INPUT_STEER_ANALOG_ACTIVE)
+            touchSteer = (int16)gPortTouchFrame.steerX;
+        else if (gPortTouchFrame.held & (PORT_INPUT_STEER_LEFT | PORT_INPUT_STEER_RIGHT))
+            touchSteer = (int16)(((gPortTouchFrame.held & PORT_INPUT_STEER_RIGHT) ? 128 : 0) -
+                                 ((gPortTouchFrame.held & PORT_INPUT_STEER_LEFT) ? 128 : 0));
+        if (touchSteer != 0)
+        {
+            SteeringLeftRightBuffer[0] = touchSteer;
+            return SteeringLeftRightBuffer[DrunkDrivingBufferUsed];
+        }
+    }
+#endif
+
     // A statement per case in this file: the binary's jump tables have an entry for each mode, which stacked labels
     // would turn into compares (as in CFont::SetScaleLang)
     switch (Mode)
@@ -524,6 +675,16 @@ int16 CPad::GetSteeringUpDown()
 {
     if (DisablePlayerControls)
         return 0;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        if (gPortTouchFrame.held & PORT_INPUT_STEER_ANALOG_ACTIVE)
+            return (int16)gPortTouchFrame.steerY;
+        if (s_fBikeStickY != 0.0f)
+            return (int16)s_fBikeStickY;
+    }
+#endif
 
     switch (Mode)
     {
@@ -578,6 +739,12 @@ int16 CPad::GetPedWalkLeftRight()
     if (DisablePlayerControls)
         return 0;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_PED_MOVE_ACTIVE) &&
+        !TheCamera.Using1stPersonWeaponMode())
+        return (int16)gPortTouchFrame.pedMoveX;
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -616,6 +783,12 @@ int16 CPad::GetPedWalkUpDown()
 {
     if (DisablePlayerControls)
         return 0;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_PED_MOVE_ACTIVE) &&
+        !TheCamera.Using1stPersonWeaponMode())
+        return (int16)gPortTouchFrame.pedMoveY;
+#endif
 
     switch (Mode)
     {
@@ -661,6 +834,12 @@ bool CPad::GetLookLeft()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_SHOOT_LEFT) &&
+        !(gPortTouchFrame.held & PORT_INPUT_SHOOT_RIGHT))
+        return true;
+#endif
+
     if (LeftShoulder2JustDown())
         return false;
     if (RightShoulder2JustUp())
@@ -673,6 +852,12 @@ bool CPad::GetLookRight()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_SHOOT_RIGHT) &&
+        !(gPortTouchFrame.held & PORT_INPUT_SHOOT_LEFT))
+        return true;
+#endif
 
     if (RightShoulder2JustDown())
         return false;
@@ -695,6 +880,13 @@ bool CPad::GetLookBehindForCar()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active &&
+        (((gPortTouchFrame.held & PORT_INPUT_SHOOT_LEFT) && (gPortTouchFrame.held & PORT_INPUT_SHOOT_RIGHT)) ||
+         (gPortTouchFrame.held & PORT_INPUT_LOOK_BEHIND)))
+        return true;
+#endif
+
     bool bLeft = NewState.LeftShoulder2 || OldState.LeftShoulder2;
     bool bRight = NewState.RightShoulder2 || OldState.RightShoulder2;
     return bLeft && bRight;
@@ -705,6 +897,11 @@ Bool8 CPad::GetLookBehindForPed()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_LOOK_BEHIND))
+        return true;
+#endif
+
     return NewState.ShockButtonR != 0;
 }
 
@@ -712,6 +909,11 @@ Bool8 CPad::GetHorn()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_HORN))
+        return true;
+#endif
 
     switch (Mode)
     {
@@ -732,6 +934,12 @@ bool CPad::HornJustDown()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_HORN) &&
+        !(gPortTouchFrame.prevHeld & PORT_INPUT_HORN))
+        return true;
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -751,6 +959,11 @@ Bool8 CPad::GetHydraulicJump()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && ((gPortTouchFrame.held & PORT_INPUT_HYDRAULICS) || gPortTouchFrame.justHydraulicsTap))
+        return true;
+#endif
+
     return NewState.ShockButtonR != 0;
 }
 
@@ -758,6 +971,18 @@ Int16 CPad::GetCarGunFired()
 {
     if (DisablePlayerControls)
         return 0;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        if (gPortTouchFrame.held &
+            (PORT_INPUT_SHOOT_LEFT | PORT_INPUT_SHOOT_RIGHT | PORT_INPUT_CAR_SHOOT | PORT_INPUT_NITRO |
+             PORT_INPUT_ROCKET))
+            return 1;
+        if (!bDisablePlayerFireWeaponWithL1 && (gPortTouchFrame.held & PORT_INPUT_AIR_GUN))
+            return 2;
+    }
+#endif
 
     switch (Mode)
     {
@@ -782,6 +1007,20 @@ Int16 CPad::CarGunJustDown()
     if (DisablePlayerControls)
         return 0;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        int fireMask =
+            PORT_INPUT_SHOOT_LEFT | PORT_INPUT_SHOOT_RIGHT | PORT_INPUT_CAR_SHOOT | PORT_INPUT_NITRO | PORT_INPUT_ROCKET;
+        if (((gPortTouchFrame.held & fireMask) && !(gPortTouchFrame.prevHeld & fireMask)) ||
+            gPortTouchFrame.justRocketTap)
+            return 1;
+        if (!bDisablePlayerFireWeaponWithL1 && (gPortTouchFrame.held & PORT_INPUT_AIR_GUN) &&
+            !(gPortTouchFrame.prevHeld & PORT_INPUT_AIR_GUN))
+            return 2;
+    }
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -805,6 +1044,44 @@ Int16 CPad::GetHandBrake()
     if (DisablePlayerControls)
         return 0;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        CVehicle *pVeh = FindPlayerVehicle(0);
+        if (pVeh && (gPortTouchFrame.held & PORT_INPUT_HANDBRAKE))
+        {
+            if (pVeh->m_nVehicleFlags.bIsDrowning || pVeh->GetVehicleType() == VEHICLE_TYPE_PLANE ||
+                pVeh->GetVehicleType() == VEHICLE_TYPE_HELI)
+            {
+                s_bApplyGas = false;
+                s_bApplyBrake = false;
+                s_bUsingHandbrakeOverride = false;
+                return 0;
+            }
+            float fSpeed =
+                DotProduct(pVeh->GetSpeed(CVector(0.0f, 0.0f, 0.0f)), pVeh->GetMatrix().GetForward()) / 0.02f;
+            if (ABS(fSpeed) < 0.42f)
+                fSpeed = 0.0f;
+            bool bFwd = (pVeh->hFlagsLocal & HF_HANDBRAKE_REARWHEELSTEER) &&
+                        mod_HandlingManager.IsFrontWheelDrive(pVeh->pHandling->nVehicleID);
+            if (pVeh->GetVehicleType() != VEHICLE_TYPE_BMX && !bFwd && fSpeed == 0.0f)
+            {
+                s_bApplyGas = true;
+                s_bApplyBrake = true;
+                s_bUsingHandbrakeOverride = true;
+                return 0;
+            }
+            return PAD_BUTTON_DOWN;
+        }
+        if (s_bUsingHandbrakeOverride)
+        {
+            s_bApplyGas = false;
+            s_bApplyBrake = false;
+            s_bUsingHandbrakeOverride = false;
+        }
+    }
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -822,6 +1099,11 @@ Int16 CPad::GetBrake()
 {
     if (DisablePlayerControls)
         return 0;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && ((gPortTouchFrame.held & PORT_INPUT_BRAKE) || s_bApplyBrake))
+        return PAD_BUTTON_DOWN;
+#endif
 
     switch (Mode)
     {
@@ -842,6 +1124,11 @@ Bool8 CPad::GetExitVehicle()
     if (DisablePlayerControls || bDisablePlayerEnterCar)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_ENTER_CAR))
+        return true;
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -861,6 +1148,13 @@ bool CPad::ExitVehicleJustDown()
     if (DisablePlayerControls || bDisablePlayerEnterCar)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active &&
+        (((gPortTouchFrame.held & PORT_INPUT_ENTER_CAR) && !(gPortTouchFrame.prevHeld & PORT_INPUT_ENTER_CAR)) ||
+         gPortTouchFrame.justEnterCarTap))
+        return true;
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -879,6 +1173,42 @@ Int32 CPad::GetWeapon(CPlayerPed *pPed)
         return 0;
     if (bDisablePlayerFireWeapon)
         return 0;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        CPlayerPed *ped = pPed ? pPed : FindPlayerPed(0);
+        int attackBtn = PortTouchWeaponUsesAttackButton(ped);
+        bool usesTargetBtn = PortTouchWeaponUsesTargetingButton(ped);
+        if (attackBtn == 1)
+        {
+            if (gPortTouchFrame.held & PORT_INPUT_ATTACK)
+                return PAD_BUTTON_DOWN;
+        }
+        else if (attackBtn == 2)
+        {
+            if (gPortTouchFrame.justAttackTap)
+                return PAD_BUTTON_DOWN;
+        }
+        else if (usesTargetBtn)
+        {
+            if (gPortTouchFrame.held & PORT_INPUT_VC_SHOOT)
+                return PAD_BUTTON_DOWN;
+        }
+        else if (!PortTouchIsMelee(ped))
+        {
+            if (gPortTouchFrame.aimMode == PORT_AIM_LOCK_ON)
+            {
+                if (gPortTouchFrame.held & (PORT_INPUT_ATTACK | PORT_INPUT_VC_SHOOT))
+                    return PAD_BUTTON_DOWN;
+            }
+            else if (gPortTouchFrame.held & PORT_INPUT_VC_SHOOT)
+            {
+                return PAD_BUTTON_DOWN;
+            }
+        }
+    }
+#endif
 
     // Accepted as the original's: class P1, maintainer 2026-11-20 on #3296 (was FAKEMATCH #2194). This computation is
     // PC-only: Android's and libGTASA's GetWeapon(CPed *, bool bShoulderPossible) is the touch revision, which takes
@@ -929,6 +1259,53 @@ bool CPad::WeaponJustDown(CPlayerPed *pPed)
     if (bDisablePlayerFireWeapon)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        CPlayerPed *ped = pPed ? pPed : FindPlayerPed(0);
+        if (ped && ped->GetPedIntelligence() && ped->GetPedIntelligence()->GetTaskSwim())
+        {
+            if (gPortTouchFrame.justDiveTap || gPortTouchFrame.justPedMoveDoubleTap)
+                return true;
+        }
+        int attackBtn = PortTouchWeaponUsesAttackButton(ped);
+        bool usesTargetBtn = PortTouchWeaponUsesTargetingButton(ped);
+        if (attackBtn == 1)
+        {
+            if (((gPortTouchFrame.held & PORT_INPUT_ATTACK) && !(gPortTouchFrame.prevHeld & PORT_INPUT_ATTACK)) ||
+                gPortTouchFrame.justAttackTap)
+                return true;
+        }
+        else if (attackBtn == 2)
+        {
+            if (gPortTouchFrame.justAttackTap)
+                return true;
+        }
+        else if (usesTargetBtn)
+        {
+            if (((gPortTouchFrame.held & PORT_INPUT_VC_SHOOT) && !(gPortTouchFrame.prevHeld & PORT_INPUT_VC_SHOOT)) ||
+                gPortTouchFrame.justVcShootTap)
+                return true;
+        }
+        else if (!PortTouchIsMelee(ped))
+        {
+            if (gPortTouchFrame.aimMode == PORT_AIM_LOCK_ON)
+            {
+                if (((gPortTouchFrame.held & (PORT_INPUT_ATTACK | PORT_INPUT_VC_SHOOT)) &&
+                     !(gPortTouchFrame.prevHeld & (PORT_INPUT_ATTACK | PORT_INPUT_VC_SHOOT))) ||
+                    gPortTouchFrame.justAttackTap || gPortTouchFrame.justVcShootTap)
+                    return true;
+            }
+            else if (((gPortTouchFrame.held & PORT_INPUT_VC_SHOOT) &&
+                      !(gPortTouchFrame.prevHeld & PORT_INPUT_VC_SHOOT)) ||
+                     gPortTouchFrame.justVcShootTap)
+            {
+                return true;
+            }
+        }
+    }
+#endif
+
     bool bShoulderPossible = false;
     if (pPed && (pPed->GetPedIntelligence()->GetTaskUseGun() ||
                  (pPed->GetPedIntelligence()->GetTaskActiveSimplest() &&
@@ -958,6 +1335,11 @@ Int8 CPad::GetMeleeAttack(bool bAllAttacks)
     if (DisablePlayerControls)
         return PAD_MELEE_ATTACK_NONE;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_ATTACK))
+        return PAD_MELEE_ATTACK_CIRCLE;
+#endif
+
     if (NewState.ButtonCircle)
         return PAD_MELEE_ATTACK_CIRCLE;
 
@@ -979,6 +1361,17 @@ Int8 CPad::MeleeAttackJustDown(bool bAllAttacks)
     if (DisablePlayerControls)
         return PAD_MELEE_ATTACK_NONE;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        if (gPortTouchFrame.justAttackDoubleTap)
+            return bAllAttacks ? PAD_MELEE_ATTACK_TRIANGLE : PAD_MELEE_ATTACK_CIRCLE;
+        if (((gPortTouchFrame.held & PORT_INPUT_ATTACK) && !(gPortTouchFrame.prevHeld & PORT_INPUT_ATTACK)) ||
+            gPortTouchFrame.justAttackTap)
+            return PAD_MELEE_ATTACK_CIRCLE;
+    }
+#endif
+
     if (ButtonCircleJustDown())
         return PAD_MELEE_ATTACK_CIRCLE;
 
@@ -999,6 +1392,11 @@ Int16 CPad::GetAccelerate()
     if (DisablePlayerControls)
         return 0;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && ((gPortTouchFrame.held & PORT_INPUT_ACCELERATE) || s_bApplyGas))
+        return PAD_BUTTON_DOWN;
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -1018,6 +1416,12 @@ bool CPad::GetAccelerateJustDown()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_ACCELERATE) &&
+        !(gPortTouchFrame.prevHeld & PORT_INPUT_ACCELERATE))
+        return true;
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -1036,6 +1440,10 @@ bool CPad::GetAccelerateJustDown()
 // and no object before it has them (#3751)
 bool CPad::CycleCameraModeUpJustDown()
 {
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justCamToggleTap)
+        return true;
+#endif
     switch (Mode)
     {
     case 0:
@@ -1072,6 +1480,11 @@ bool CPad::NextStationJustUp()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justRadioNext)
+        return true;
+#endif
+
     return DPadUpJustUp();
 }
 
@@ -1079,6 +1492,11 @@ bool CPad::LastStationJustUp()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justRadioPrev)
+        return true;
+#endif
 
     return DPadDownJustUp();
 }
@@ -1090,6 +1508,11 @@ bool CPad::CycleWeaponLeftJustDown()
     if (bDisablePlayerCycleWeapon)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justSwapWeaponLeft)
+        return true;
+#endif
+
     return LeftShoulder2JustDown();
 }
 
@@ -1100,6 +1523,11 @@ bool CPad::CycleWeaponRightJustDown()
     if (bDisablePlayerCycleWeapon)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justSwapWeaponRight)
+        return true;
+#endif
+
     return NewState.RightShoulder2 && !OldState.RightShoulder2;
 }
 
@@ -1107,6 +1535,19 @@ Bool8 CPad::GetTarget()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        if (gPortTouchFrame.held & PORT_INPUT_TARGET)
+            return true;
+        CPlayerPed *ped = FindPlayerPed(0);
+        if (gPortTouchFrame.aimMode == PORT_AIM_LOCK_ON && ped &&
+            !PortTouchWeaponUsesTargetingButton(ped) && !PortTouchWeaponUsesAttackButton(ped) &&
+            !PortTouchIsMelee(ped) && (gPortTouchFrame.held & PORT_INPUT_ATTACK))
+            return true;
+    }
+#endif
 
     switch (Mode)
     {
@@ -1124,6 +1565,22 @@ bool CPad::TargetJustDown()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active)
+    {
+        if (((gPortTouchFrame.held & PORT_INPUT_TARGET) && !(gPortTouchFrame.prevHeld & PORT_INPUT_TARGET)) ||
+            gPortTouchFrame.justTargetTap)
+            return true;
+        CPlayerPed *ped = FindPlayerPed(0);
+        if (gPortTouchFrame.aimMode == PORT_AIM_LOCK_ON && ped &&
+            !PortTouchWeaponUsesTargetingButton(ped) && !PortTouchWeaponUsesAttackButton(ped) &&
+            !PortTouchIsMelee(ped) &&
+            (((gPortTouchFrame.held & PORT_INPUT_ATTACK) && !(gPortTouchFrame.prevHeld & PORT_INPUT_ATTACK)) ||
+             gPortTouchFrame.justAttackTap))
+            return true;
+    }
+#endif
 
     switch (Mode)
     {
@@ -1144,6 +1601,13 @@ Bool8 CPad::GetDuck()
     if (bDisablePlayerDuck)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active &&
+        (gPortTouchFrame.justPedMoveDoubleTap || gPortTouchFrame.justCrouchTap ||
+         (gPortTouchFrame.held & PORT_INPUT_CROUCH)))
+        return true;
+#endif
+
     return NewState.ShockButtonL != 0;
 }
 
@@ -1153,6 +1617,11 @@ bool CPad::DuckJustDown()
         return false;
     if (bDisablePlayerDuck)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.justPedMoveDoubleTap || gPortTouchFrame.justCrouchTap))
+        return true;
+#endif
 
     return NewState.ShockButtonL && !OldState.ShockButtonL;
 }
@@ -1164,6 +1633,12 @@ Bool8 CPad::GetJump()
     if (bDisablePlayerJump)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active &&
+        (gPortTouchFrame.justSprintDoubleTap || gPortTouchFrame.justAccelerateDoubleTap))
+        return true;
+#endif
+
     return NewState.ButtonSquare != 0;
 }
 
@@ -1174,6 +1649,12 @@ bool CPad::JumpJustDown()
     if (bDisablePlayerJump)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active &&
+        (gPortTouchFrame.justSprintDoubleTap || gPortTouchFrame.justAccelerateDoubleTap))
+        return true;
+#endif
+
     return ButtonSquareJustDown();
 }
 
@@ -1181,6 +1662,12 @@ Bool8 CPad::GetSprint()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_SPRINT) &&
+        !TheCamera.Using1stPersonWeaponMode())
+        return true;
+#endif
 
     switch (Mode)
     {
@@ -1201,6 +1688,12 @@ bool CPad::SprintJustDown()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_SPRINT) &&
+        !(gPortTouchFrame.prevHeld & PORT_INPUT_SPRINT) && !TheCamera.Using1stPersonWeaponMode())
+        return true;
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -1218,6 +1711,11 @@ bool CPad::ShiftTargetLeftJustDown()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justShiftTargetLeft)
+        return true;
+#endif
+
     return LeftShoulder2JustDown();
 }
 
@@ -1225,6 +1723,11 @@ bool CPad::ShiftTargetRightJustDown()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justShiftTargetRight)
+        return true;
+#endif
 
     return NewState.RightShoulder2 && !OldState.RightShoulder2;
 }
@@ -1235,6 +1738,11 @@ Int16 CPad::GetDisplayVitalStats(CPed *pPed)
         return 0;
     if (bDisablePlayerDisplayVitalStats)
         return 0;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_VITAL_STATS))
+        return 1;
+#endif
 
     bool bHasGun = false;
     if (pPed && (pPed->GetPedIntelligence()->GetTaskUseGun() ||
@@ -1376,6 +1884,11 @@ Bool8 CPad::SniperZoomIn()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_ZOOM_IN))
+        return true;
+#endif
+
     switch (Mode)
     {
     case 0:
@@ -1392,6 +1905,11 @@ Bool8 CPad::SniperZoomOut()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_ZOOM_OUT))
+        return true;
+#endif
 
     switch (Mode)
     {
@@ -1502,6 +2020,10 @@ Int16 CPad::SniperModeMoveLeftRight(CPed *pPed)
     {
         if (pPed && pPed->m_pAttachToEntity)
             Stick = 0;
+#if defined(GTA_PORT) && defined(__ANDROID__)
+        else if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_PED_MOVE_ACTIVE))
+            Stick = (Int16)gPortTouchFrame.pedMoveX;
+#endif
         else if (bSniperAimWithRightStick)
             Stick = NewState.LeftStickX;
         else
@@ -1520,6 +2042,10 @@ Int16 CPad::SniperModeMoveUpDown(CPed *pPed)
     {
         if (pPed && pPed->m_pAttachToEntity)
             Stick = 0;
+#if defined(GTA_PORT) && defined(__ANDROID__)
+        else if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_PED_MOVE_ACTIVE))
+            Stick = (Int16)gPortTouchFrame.pedMoveY;
+#endif
         else if (bSniperAimWithRightStick)
             Stick = NewState.LeftStickY;
         else
@@ -1623,6 +2149,11 @@ bool8 CPad::GetConversationYes()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_YES))
+        return true;
+#endif
+
     return NewState.DPadRight != 0;
 }
 
@@ -1630,6 +2161,11 @@ bool8 CPad::GetConversationNo()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && (gPortTouchFrame.held & PORT_INPUT_NO))
+        return true;
+#endif
 
     return NewState.DPadLeft != 0;
 }
@@ -1655,6 +2191,11 @@ bool CPad::ConversationYesJustDown()
     if (DisablePlayerControls)
         return false;
 
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justYesTap)
+        return true;
+#endif
+
     return DPadRightJustDown();
 }
 
@@ -1662,6 +2203,11 @@ bool CPad::ConversationNoJustDown()
 {
     if (DisablePlayerControls)
         return false;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (gPortTouchFrame.active && gPortTouchFrame.justNoTap)
+        return true;
+#endif
 
     return DPadLeftJustDown();
 }
@@ -1962,6 +2508,19 @@ void CPad::Update(Int16 PadNum)
 
     if (JustOutOfFrontEnd)
         JustOutOfFrontEnd--;
+
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    if (PadNum == 0 && gPortTouchFrame.active)
+    {
+        PortTouchUpdateBikeStunts();
+        if (gPortTouchFrame.justTapToTarget)
+        {
+            CPlayerPed *pPlayer = FindPlayerPed(0);
+            if (pPlayer && !FindPlayerVehicle(0))
+                pPlayer->HandleTapToTarget(gPortTouchFrame.tapToTargetX, gPortTouchFrame.tapToTargetY);
+        }
+    }
+#endif
 }
 
 void CPad::StopPadsShaking()
@@ -1988,6 +2547,9 @@ void CPad::Initialise()
 
 void CPad::UpdatePads()
 {
+#if defined(GTA_PORT) && defined(__ANDROID__)
+    PortTouchBeginFrame();
+#endif
     // ME (#3296): libGTASA's bLoriderGame, bSteeringSelection and static bLastLock belong to mobile's touch-widget and
     // pointer-lock code ahead of the pad updates (Android's text), which PC doesn't have (rvn, 2026-11-21)
     Pads[0].UpdateMouse();
