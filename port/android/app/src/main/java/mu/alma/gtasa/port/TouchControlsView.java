@@ -230,11 +230,9 @@ public class TouchControlsView extends View implements Runnable {
         sprintControl = foot(add("SPRINT", PAD_X, -1, 0, 0.805f, 0.700f, 0.068f, ICON_RUN, false));
         Control enter = foot(add("ENTER", PAD_B, -1, 0, 0.805f, 0.880f, 0.062f, ICON_CAR, false));
         enter.enterCarOnly = true;
-        foot(add("CROUCH", PAD_LEFT_STICK, -1, 0, 0.700f, 0.805f, 0.045f, ICON_CROUCH, false));
         foot(add("CAMERA", PAD_BACK, -1, 0, 0.955f, 0.430f, 0.048f, ICON_CAMERA, false));
-        // swap weapons: a small button by the camera, and the HUD weapon icon itself is a
-        // tap zone (invisible, top-right), as on mobile
-        foot(add("SWAP", -1, AXIS_TRIGGER_RIGHT, 0, 0.865f, 0.430f, 0.042f, ICON_SWAP, false));
+        // swap weapons is the HUD weapon icon tap zone only (invisible,
+        // top-right), as on mobile: no extra button on screen
         Control weaponTap = foot(add("WEAPON", -1, AXIS_TRIGGER_RIGHT, 0, 0.813f, 0.110f,
                 0.080f, ICON_NONE, false));
         weaponTap.invisible = true;
@@ -272,11 +270,13 @@ public class TouchControlsView extends View implements Runnable {
         // pause (Start) and the cheat panel, small at the top centre
         startControl = add("PAUSE", PAD_START, -1, KeyEvent.KEYCODE_ESCAPE, 0.500f, 0.065f,
                 0.032f, ICON_PAUSE, true);
-        startControl.showInMenu = false; // in-game only, like every widget
+        startControl.showInMenu = false;
+        startControl.showOnFoot = startControl.showInVehicle = false; // never drawn: radar tap is Start
         startControl.alwaysKey = true;
         Control cheats = add("CHEATS", -1, -1, 0, 0.500f, 0.145f, 0.028f, ICON_NONE, true);
         cheats.opensCheats = true;
         cheats.showInMenu = false;
+        cheats.showOnFoot = cheats.showInVehicle = false; // never drawn in gameplay
 
         labelPaint.setTextAlign(Paint.Align.CENTER);
         labelPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));

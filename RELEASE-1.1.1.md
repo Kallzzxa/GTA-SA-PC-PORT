@@ -2,7 +2,10 @@
 
 Mobile-style touch widgets, contextual like GTA SA Android:
 
-- Gameplay widgets (including pause/CHEATS pills and the analog ring) are
+- Minimal on-foot set like the reference: analog, run, fist/scope, camera
+  (fire and enter-car contextual). No crouch/swap/pause/CHEATS buttons on
+  screen; pause is the radar tap, weapon swap is the HUD weapon icon tap.
+- Gameplay widgets (and the analog ring) are
   hidden until spawned in-game: nothing over the logo/intro, loading,
   menus, or cutscenes.
 - Filled mobile-style glyphs (running man, fist, camera, car, scope, fire)
