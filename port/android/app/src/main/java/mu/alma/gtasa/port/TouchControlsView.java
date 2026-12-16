@@ -9,6 +9,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -74,7 +75,7 @@ public class TouchControlsView extends View implements Runnable {
             ICON_GAS = 9, ICON_BRAKE = 10, ICON_HANDBRAKE = 11, ICON_HORN = 12,
             ICON_LOOK_LEFT = 13, ICON_LOOK_RIGHT = 14, ICON_PAUSE = 15, ICON_CHECK = 16,
             ICON_XMARK = 17, ICON_BACK = 18, ICON_UP = 19, ICON_RIGHT = 20, ICON_DOWN = 21,
-            ICON_LEFT = 22;
+            ICON_LEFT = 22, ICON_FIRE = 23;
 
     private static final float STICK_DEAD = 0.30f;   // the game's own pad dead zone
     private static final float MENU_ON = 0.34f;
@@ -101,6 +102,10 @@ public class TouchControlsView extends View implements Runnable {
         boolean showOnFoot = true;
         boolean showInMenu = false;
         boolean conversationOnly = false;  // the yes/no buttons
+        boolean enterCarOnly = false;      // on foot, beside an enterable vehicle
+        boolean aimOnly = false;           // on foot, gun in hand (the scope)
+        boolean attackOnly = false;        // on foot, no gun (fist/melee/throw)
+        boolean fireOnly = false;          // on foot, only while aiming
         boolean invisible = false;         // the weapon-icon tap zone: hit, never drawn
         boolean alwaysKey = false;  // a front-end key in play too (the pause button)
         boolean opensCheats = false;  // the CHEATS pill: opens the cheat panel, presses nothing
@@ -122,10 +127,25 @@ public class TouchControlsView extends View implements Runnable {
             this.pill = pill;
         }
 
-        boolean visible(boolean inVehicle, boolean frontend, boolean conversation) {
+        boolean visible(boolean inVehicle, boolean frontend, boolean conversation,
+                        boolean inGame, boolean nearVehicle, boolean armedGun, boolean aiming) {
             if (conversationOnly)
-                return conversation && !frontend;
-            return frontend ? showInMenu : (inVehicle ? showInVehicle : showOnFoot);
+                return conversation && inGame && !frontend;
+            if (frontend)
+                return showInMenu;
+            // gameplay widgets exist only after spawn: never over loading,
+            // menus, or a cutscene
+            if (!inGame)
+                return false;
+            if (enterCarOnly)
+                return !inVehicle && nearVehicle;
+            if (fireOnly)
+                return !inVehicle && aiming;
+            if (aimOnly)
+                return !inVehicle && armedGun;
+            if (attackOnly)
+                return !inVehicle && !armedGun;
+            return inVehicle ? showInVehicle : showOnFoot;
         }
     }
 
@@ -168,6 +188,13 @@ public class TouchControlsView extends View implements Runnable {
     private boolean frontend;
     private boolean mapScreen;
     private boolean conversation;
+    private boolean inGame;       // spawned and controllable (native bit 16)
+    private boolean nearVehicle;  // beside an enterable vehicle (native bit 32)
+    private boolean armedGun;     // gun in hand (native bit 64)
+    private boolean aiming;       // scope latched on: the fire widget shows
+    private Control sprintControl;
+    private Control aimControl;
+    private long lastSprintPress; // for double-tap run = jump
 
     // a tap that may be the radar's: where it landed and when
     private int tapPointer = -1;
@@ -175,7 +202,7 @@ public class TouchControlsView extends View implements Runnable {
     private long tapDownTime;
 
     /** Drawn on the overlay so a screenshot tells this build from an older one. */
-    private static final String BUILD_TAG = "MOBILE PAD 1.1.0";
+    private static final String BUILD_TAG = "MOBILE PAD 1.1.1";
 
     public TouchControlsView(Context context, float scale, float opacity, float lookSensitivity,
                              boolean invertLookX, boolean invertLookY, float hudScale) {
@@ -190,33 +217,40 @@ public class TouchControlsView extends View implements Runnable {
         setClickable(true);
         setFocusable(false);
 
-        // ---- on foot, the mobile cluster on the right ----
-        foot(add("ATTACK", PAD_A, -1, 0, 0.925f, 0.800f, 0.085f, ICON_FIST, false));
-        foot(add("SPRINT", PAD_X, -1, 0, 0.820f, 0.665f, 0.068f, ICON_RUN, false));
-        foot(add("JUMP", PAD_Y, -1, 0, 0.925f, 0.595f, 0.062f, ICON_JUMP, false));
-        foot(add("ENTER", PAD_B, -1, 0, 0.820f, 0.865f, 0.062f, ICON_CAR, false));
-        foot(add("AIM", PAD_RIGHT_SHOULDER, -1, 0, 0.730f, 0.800f, 0.055f, ICON_AIM, false));
-        foot(add("CROUCH", PAD_LEFT_STICK, -1, 0, 0.730f, 0.625f, 0.045f, ICON_CROUCH, false));
-        foot(add("CAMERA", PAD_BACK, -1, 0, 0.962f, 0.455f, 0.042f, ICON_CAMERA, false));
+        // ---- on foot, the mobile cluster on the right (contextual, as mobile) ----
+        // attack and targeting share the big slot (Almamu's
+        // WIDGET_POSITION_TARGETING_AND_ATTACK): fist with no gun, scope with
+        // a gun; the fire widget appears above it only while aiming
+        Control attack = foot(add("ATTACK", PAD_A, -1, 0, 0.918f, 0.805f, 0.082f, ICON_FIST, false));
+        attack.attackOnly = true;
+        aimControl = foot(add("AIM", PAD_RIGHT_SHOULDER, -1, 0, 0.918f, 0.805f, 0.082f, ICON_AIM, false));
+        aimControl.aimOnly = true;
+        Control fire = foot(add("FIRE", PAD_A, -1, 0, 0.918f, 0.595f, 0.075f, ICON_FIRE, false));
+        fire.fireOnly = true;
+        sprintControl = foot(add("SPRINT", PAD_X, -1, 0, 0.805f, 0.700f, 0.068f, ICON_RUN, false));
+        Control enter = foot(add("ENTER", PAD_B, -1, 0, 0.805f, 0.880f, 0.062f, ICON_CAR, false));
+        enter.enterCarOnly = true;
+        foot(add("CROUCH", PAD_LEFT_STICK, -1, 0, 0.700f, 0.805f, 0.045f, ICON_CROUCH, false));
+        foot(add("CAMERA", PAD_BACK, -1, 0, 0.955f, 0.430f, 0.048f, ICON_CAMERA, false));
         // swap weapons: a small button by the camera, and the HUD weapon icon itself is a
         // tap zone (invisible, top-right), as on mobile
-        foot(add("SWAP", -1, AXIS_TRIGGER_RIGHT, 0, 0.875f, 0.475f, 0.040f, ICON_SWAP, false));
+        foot(add("SWAP", -1, AXIS_TRIGGER_RIGHT, 0, 0.865f, 0.430f, 0.042f, ICON_SWAP, false));
         Control weaponTap = foot(add("WEAPON", -1, AXIS_TRIGGER_RIGHT, 0, 0.813f, 0.110f,
                 0.080f, ICON_NONE, false));
         weaponTap.invisible = true;
 
         // ---- in a vehicle, the mobile driving set ----
-        vehicle(add("GAS", PAD_X, -1, 0, 0.925f, 0.780f, 0.085f, ICON_GAS, false));
+        vehicle(add("GAS", PAD_X, -1, 0, 0.918f, 0.790f, 0.082f, ICON_GAS, false));
         vehicle(add("BRAKE", PAD_Y, -1, 0, 0.820f, 0.865f, 0.068f, ICON_BRAKE, false));
         vehicle(add("HANDBRAKE", PAD_RIGHT_SHOULDER, -1, 0, 0.820f, 0.645f, 0.060f,
                 ICON_HANDBRAKE, false));
         vehicle(add("EXIT", PAD_B, -1, 0, 0.730f, 0.800f, 0.058f, ICON_CAR, false));
         vehicle(add("HORN", PAD_LEFT_STICK, -1, 0, 0.730f, 0.625f, 0.050f, ICON_HORN, false));
         vehicle(add("FIRE", PAD_A, -1, 0, 0.925f, 0.575f, 0.052f, ICON_AIM, false));
-        vehicle(add("CAMERA", PAD_BACK, -1, 0, 0.962f, 0.455f, 0.042f, ICON_CAMERA, false));
+        vehicle(add("CAMERA", PAD_BACK, -1, 0, 0.955f, 0.430f, 0.048f, ICON_CAMERA, false));
         vehicle(add("LOOKL", -1, AXIS_TRIGGER_LEFT, 0, 0.048f, 0.500f, 0.045f,
                 ICON_LOOK_LEFT, false));
-        vehicle(add("LOOKR", -1, AXIS_TRIGGER_RIGHT, 0, 0.875f, 0.475f, 0.040f,
+        vehicle(add("LOOKR", -1, AXIS_TRIGGER_RIGHT, 0, 0.865f, 0.430f, 0.042f,
                 ICON_LOOK_RIGHT, false));
 
         // ---- conversation yes/no (the pad's D-pad right/left), only while asked ----
@@ -238,7 +272,7 @@ public class TouchControlsView extends View implements Runnable {
         // pause (Start) and the cheat panel, small at the top centre
         startControl = add("PAUSE", PAD_START, -1, KeyEvent.KEYCODE_ESCAPE, 0.500f, 0.065f,
                 0.032f, ICON_PAUSE, true);
-        startControl.showInMenu = true;
+        startControl.showInMenu = false; // in-game only, like every widget
         startControl.alwaysKey = true;
         Control cheats = add("CHEATS", -1, -1, 0, 0.500f, 0.145f, 0.028f, ICON_NONE, true);
         cheats.opensCheats = true;
@@ -531,21 +565,27 @@ public class TouchControlsView extends View implements Runnable {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        int a = (int) (opacity * 255f);
+        // icons must read over bright streets: the opacity slider may dim the
+        // discs, but never below a clearly visible floor (v1.1.0's 55% default
+        // times a 0.34 fill made near-invisible widgets)
+        int a = (int) (Math.max(opacity, 0.85f) * 255f);
 
-        drawStick(canvas, stickX, stickY, stickRadius, knobX, knobY, 0.42f, a);
+        // the stick is drawn only while a thumb is on it, so its idle ring
+        // never covers the radar (mobile behaviour)
+        if (stickPointer != -1 && (inGame || frontend))
+            drawStick(canvas, stickX, stickY, stickRadius, knobX, knobY, 0.42f, a);
 
         for (Control c : controls) {
-            if (c.invisible || !c.visible(inVehicle, frontend, conversation))
+            if (c.invisible || !c.visible(inVehicle, frontend, conversation, inGame, nearVehicle, armedGun, aiming))
                 continue;
             // mobile style: a soft dark disc, a thin white ring, a white icon;
             // pressed fills brighter
             fill.setStyle(Paint.Style.FILL);
-            fill.setColor(Color.argb((int) (a * (c.pressed ? 0.66f : 0.34f)), 12, 14, 16));
+            fill.setColor(Color.argb((int) (a * (c.pressed ? 0.78f : 0.52f)), 12, 14, 16));
             drawShape(canvas, c, fill);
 
             border.setStyle(Paint.Style.STROKE);
-            border.setStrokeWidth(Math.max(2f, c.r * 0.055f));
+            border.setStrokeWidth(Math.max(3f, c.r * 0.075f));
             border.setColor(Color.argb(c.pressed ? a : (int) (a * 0.80f), 243, 245, 246));
             drawShape(canvas, c, border);
 
@@ -555,6 +595,8 @@ public class TouchControlsView extends View implements Runnable {
                 drawLabel(canvas, c, frontend && mapScreen && c.padButton == PAD_B ? "MARK" : c.label, a);
         }
 
+        if (!inGame)
+            return;
         labelPaint.setTextAlign(Paint.Align.LEFT);
         labelPaint.setTextSize(Math.max(16f, getWidth() * 0.020f));
         labelPaint.setColor(Color.argb((int) (a * 0.62f), 156, 204, 101));
@@ -597,40 +639,44 @@ public class TouchControlsView extends View implements Runnable {
 
     /** The mobile widget icons: white line/fill pictograms, sized to the button. */
     private void drawIcon(Canvas canvas, Control c, int a) {
-        float x = c.x, y = c.y, s = c.r * 0.58f;
+        float x = c.x, y = c.y, s = c.r * 0.68f;
         iconPaint.setColor(Color.argb(a, 245, 247, 248));
         iconPaint.setStrokeCap(Paint.Cap.ROUND);
         iconPaint.setStrokeJoin(Paint.Join.ROUND);
-        iconPaint.setStrokeWidth(Math.max(2.5f, c.r * 0.11f));
+        iconPaint.setStrokeWidth(Math.max(3.5f, c.r * 0.15f));
         iconPaint.setStyle(Paint.Style.STROKE);
         switch (c.icon) {
             case ICON_FIST: {
-                // a fist: knuckle block, finger grooves, thumb
+                // a filled fist: four knuckles, palm block, thumb across
                 iconPaint.setStyle(Paint.Style.FILL);
-                pillRect.set(x - s * 0.62f, y - s * 0.72f, x + s * 0.62f, y + s * 0.55f);
-                canvas.drawRoundRect(pillRect, s * 0.28f, s * 0.28f, iconPaint);
-                pillRect.set(x - s * 0.48f, y + s * 0.30f, x + s * 0.48f, y + s * 0.95f);
-                canvas.drawRoundRect(pillRect, s * 0.22f, s * 0.22f, iconPaint);
-                iconPaint.setStyle(Paint.Style.STROKE);
+                for (int i = 0; i < 4; i++)
+                    canvas.drawCircle(x - s * 0.54f + i * s * 0.36f, y - s * 0.52f, s * 0.21f, iconPaint);
+                pillRect.set(x - s * 0.72f, y - s * 0.55f, x + s * 0.72f, y + s * 0.45f);
+                canvas.drawRoundRect(pillRect, s * 0.30f, s * 0.30f, iconPaint);
+                pillRect.set(x - s * 0.55f, y + s * 0.25f, x + s * 0.55f, y + s * 0.92f);
+                canvas.drawRoundRect(pillRect, s * 0.24f, s * 0.24f, iconPaint);
                 iconPaint.setColor(Color.argb(a, 40, 44, 48));
-                iconPaint.setStrokeWidth(Math.max(2f, c.r * 0.07f));
-                for (int i = -1; i <= 1; i++)
-                    canvas.drawLine(x + i * s * 0.42f, y - s * 0.68f, x + i * s * 0.42f,
-                            y - s * 0.05f, iconPaint);
+                iconPaint.setStyle(Paint.Style.STROKE);
+                iconPaint.setStrokeWidth(Math.max(2f, c.r * 0.06f));
+                for (int i = 0; i < 3; i++)
+                    canvas.drawLine(x - s * 0.36f + i * s * 0.36f, y - s * 0.62f,
+                            x - s * 0.36f + i * s * 0.36f, y - s * 0.18f, iconPaint);
+                canvas.drawLine(x - s * 0.55f, y + s * 0.28f, x + s * 0.40f, y + s * 0.05f, iconPaint);
                 break;
             }
             case ICON_RUN: {
-                // a running man: head, leaning torso, swinging arms and legs
+                // a filled running-man silhouette: thick round-capped limbs
                 iconPaint.setStyle(Paint.Style.FILL);
-                canvas.drawCircle(x + s * 0.38f, y - s * 0.78f, s * 0.26f, iconPaint);
+                canvas.drawCircle(x + s * 0.42f, y - s * 0.80f, s * 0.27f, iconPaint);
                 iconPaint.setStyle(Paint.Style.STROKE);
-                line(canvas, x + s * 0.28f, y - s * 0.45f, x - s * 0.05f, y + s * 0.15f);
-                line(canvas, x + s * 0.18f, y - s * 0.30f, x + s * 0.72f, y - s * 0.05f);
-                line(canvas, x + s * 0.18f, y - s * 0.30f, x - s * 0.45f, y - s * 0.55f);
-                line(canvas, x - s * 0.05f, y + s * 0.15f, x + s * 0.55f, y + s * 0.55f);
-                line(canvas, x + s * 0.55f, y + s * 0.55f, x + s * 0.50f, y + s * 0.95f);
-                line(canvas, x - s * 0.05f, y + s * 0.15f, x - s * 0.65f, y + s * 0.45f);
-                line(canvas, x - s * 0.65f, y + s * 0.45f, x - s * 0.95f, y + s * 0.30f);
+                iconPaint.setStrokeWidth(c.r * 0.30f);
+                line(canvas, x + s * 0.32f, y - s * 0.48f, x - s * 0.08f, y + s * 0.18f); // torso
+                line(canvas, x + s * 0.20f, y - s * 0.32f, x + s * 0.78f, y - s * 0.02f); // front arm
+                line(canvas, x + s * 0.20f, y - s * 0.32f, x - s * 0.52f, y - s * 0.58f); // back arm
+                line(canvas, x - s * 0.08f, y + s * 0.18f, x + s * 0.58f, y + s * 0.52f); // front thigh
+                line(canvas, x + s * 0.58f, y + s * 0.52f, x + s * 0.52f, y + s * 0.98f); // front shin
+                line(canvas, x - s * 0.08f, y + s * 0.18f, x - s * 0.70f, y + s * 0.48f); // back thigh
+                line(canvas, x - s * 0.70f, y + s * 0.48f, x - s * 1.00f, y + s * 0.28f); // back shin
                 break;
             }
             case ICON_JUMP: {
@@ -645,44 +691,54 @@ public class TouchControlsView extends View implements Runnable {
                 break;
             }
             case ICON_CROUCH: {
+                // a filled crouching silhouette
                 iconPaint.setStyle(Paint.Style.FILL);
-                canvas.drawCircle(x + s * 0.30f, y - s * 0.55f, s * 0.26f, iconPaint);
+                canvas.drawCircle(x + s * 0.38f, y - s * 0.62f, s * 0.27f, iconPaint);
                 iconPaint.setStyle(Paint.Style.STROKE);
-                line(canvas, x + s * 0.22f, y - s * 0.25f, x - s * 0.25f, y + s * 0.20f);
-                line(canvas, x + s * 0.05f, y - s * 0.12f, x + s * 0.55f, y + s * 0.35f);
-                line(canvas, x - s * 0.25f, y + s * 0.20f, x + s * 0.35f, y + s * 0.55f);
-                line(canvas, x + s * 0.35f, y + s * 0.55f, x + s * 0.35f, y + s * 0.92f);
-                line(canvas, x - s * 0.25f, y + s * 0.20f, x - s * 0.70f, y + s * 0.55f);
-                line(canvas, x - s * 0.70f, y + s * 0.55f, x - s * 0.70f, y + s * 0.92f);
+                iconPaint.setStrokeWidth(c.r * 0.30f);
+                line(canvas, x + s * 0.28f, y - s * 0.32f, x - s * 0.30f, y + s * 0.22f);
+                line(canvas, x + s * 0.05f, y - s * 0.15f, x + s * 0.62f, y + s * 0.38f);
+                line(canvas, x - s * 0.30f, y + s * 0.22f, x + s * 0.38f, y + s * 0.55f);
+                line(canvas, x + s * 0.38f, y + s * 0.55f, x + s * 0.38f, y + s * 0.95f);
+                line(canvas, x - s * 0.30f, y + s * 0.22f, x - s * 0.72f, y + s * 0.58f);
+                line(canvas, x - s * 0.72f, y + s * 0.58f, x - s * 0.72f, y + s * 0.95f);
                 break;
             }
             case ICON_CAR: {
-                // a car side-on with an open-door notch
+                // a filled car side-on, dark windows and wheel hubs cut out
                 iconPath.reset();
-                iconPath.moveTo(x - s * 0.95f, y + s * 0.45f);
-                iconPath.lineTo(x - s * 0.90f, y - s * 0.05f);
-                iconPath.lineTo(x - s * 0.45f, y - s * 0.12f);
-                iconPath.lineTo(x - s * 0.25f, y - s * 0.55f);
-                iconPath.lineTo(x + s * 0.35f, y - s * 0.55f);
-                iconPath.lineTo(x + s * 0.62f, y - s * 0.10f);
-                iconPath.lineTo(x + s * 0.95f, y + s * 0.05f);
-                iconPath.lineTo(x + s * 0.95f, y + s * 0.45f);
+                iconPath.moveTo(x - s * 0.98f, y + s * 0.48f);
+                iconPath.lineTo(x - s * 0.92f, y - s * 0.02f);
+                iconPath.lineTo(x - s * 0.48f, y - s * 0.10f);
+                iconPath.lineTo(x - s * 0.28f, y - s * 0.58f);
+                iconPath.lineTo(x + s * 0.34f, y - s * 0.58f);
+                iconPath.lineTo(x + s * 0.64f, y - s * 0.08f);
+                iconPath.lineTo(x + s * 0.98f, y + s * 0.08f);
+                iconPath.lineTo(x + s * 0.98f, y + s * 0.48f);
                 iconPath.close();
                 iconPaint.setStyle(Paint.Style.FILL);
                 canvas.drawPath(iconPath, iconPaint);
-                canvas.drawCircle(x - s * 0.55f, y + s * 0.55f, s * 0.24f, iconPaint);
-                canvas.drawCircle(x + s * 0.58f, y + s * 0.55f, s * 0.24f, iconPaint);
+                canvas.drawCircle(x - s * 0.56f, y + s * 0.52f, s * 0.27f, iconPaint);
+                canvas.drawCircle(x + s * 0.58f, y + s * 0.52f, s * 0.27f, iconPaint);
+                iconPaint.setColor(Color.argb(a, 40, 44, 48));
+                pillRect.set(x - s * 0.20f, y - s * 0.48f, x + s * 0.28f, y - s * 0.14f);
+                canvas.drawRoundRect(pillRect, s * 0.08f, s * 0.08f, iconPaint);
+                canvas.drawCircle(x - s * 0.56f, y + s * 0.52f, s * 0.12f, iconPaint);
+                canvas.drawCircle(x + s * 0.58f, y + s * 0.52f, s * 0.12f, iconPaint);
                 break;
             }
             case ICON_CAMERA: {
-                pillRect.set(x - s * 0.85f, y - s * 0.50f, x + s * 0.85f, y + s * 0.65f);
-                canvas.drawRoundRect(pillRect, s * 0.22f, s * 0.22f, iconPaint);
-                line(canvas, x - s * 0.35f, y - s * 0.50f, x - s * 0.20f, y - s * 0.82f);
-                line(canvas, x - s * 0.20f, y - s * 0.82f, x + s * 0.25f, y - s * 0.82f);
-                line(canvas, x + s * 0.25f, y - s * 0.82f, x + s * 0.40f, y - s * 0.50f);
-                canvas.drawCircle(x, y + s * 0.08f, s * 0.34f, iconPaint);
+                // a filled camera body with a dark lens
                 iconPaint.setStyle(Paint.Style.FILL);
-                canvas.drawCircle(x, y + s * 0.08f, s * 0.13f, iconPaint);
+                pillRect.set(x - s * 0.88f, y - s * 0.48f, x + s * 0.88f, y + s * 0.68f);
+                canvas.drawRoundRect(pillRect, s * 0.24f, s * 0.24f, iconPaint);
+                pillRect.set(x - s * 0.34f, y - s * 0.84f, x + s * 0.34f, y - s * 0.42f);
+                canvas.drawRoundRect(pillRect, s * 0.14f, s * 0.14f, iconPaint);
+                iconPaint.setColor(Color.argb(a, 40, 44, 48));
+                canvas.drawCircle(x, y + s * 0.10f, s * 0.36f, iconPaint);
+                iconPaint.setColor(Color.argb(a, 245, 247, 248));
+                canvas.drawCircle(x, y + s * 0.10f, s * 0.16f, iconPaint);
+                canvas.drawCircle(x + s * 0.62f, y - s * 0.24f, s * 0.09f, iconPaint);
                 break;
             }
             case ICON_AIM: {
@@ -693,6 +749,14 @@ public class TouchControlsView extends View implements Runnable {
                 line(canvas, x + s * 0.35f, y, x + s * 0.95f, y);
                 iconPaint.setStyle(Paint.Style.FILL);
                 canvas.drawCircle(x, y, s * 0.12f, iconPaint);
+                break;
+            }
+            case ICON_FIRE: {
+                // a filled target with a bullet hole: shoot, while aiming
+                canvas.drawCircle(x, y, s * 0.78f, iconPaint);
+                canvas.drawCircle(x, y, s * 0.48f, iconPaint);
+                iconPaint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(x, y, s * 0.20f, iconPaint);
                 break;
             }
             case ICON_SWAP: {
@@ -811,30 +875,60 @@ public class TouchControlsView extends View implements Runnable {
      * The pad changes with it, and a menu releases everything so a direction held when the
      * menu opened cannot move CJ behind it.
      */
-    public void setGameState(boolean vehicle, boolean menu, boolean map, boolean talk) {
-        if (vehicle != inVehicle) {
+    public void setGameState(boolean vehicle, boolean menu, boolean map, boolean talk,
+                             boolean spawned, boolean nearCar, boolean gun) {
+        boolean changed = vehicle != inVehicle || menu != frontend || map != mapScreen ||
+                talk != conversation || spawned != inGame || nearCar != nearVehicle ||
+                gun != armedGun;
+        if (!changed)
+            return;
+        if (menu != frontend && menu)
+            releaseAll();
+        inVehicle = vehicle;
+        frontend = menu;
+        mapScreen = map;
+        conversation = talk;
+        inGame = spawned;
+        nearVehicle = nearCar;
+        armedGun = gun;
+        // the scope latch cannot outlive its context
+        if (aiming && (!inGame || inVehicle || !armedGun || frontend))
+            setAiming(false);
+        // release anything the new context hides (enter-car walked away from,
+        // fire after aim ends, widgets when a cutscene starts, ...)
+        for (Control c : controls) {
+            if (c == aimControl)
+                continue;
+            if (c.pressed && !c.visible(inVehicle, frontend, conversation, inGame,
+                    nearVehicle, armedGun, aiming)) {
+                release(c);
+                c.pointerId = -1;
+            }
+        }
+        if (!inGame && !frontend) {
+            releaseStick();
+            releaseLook();
+        }
+        invalidate();
+    }
+
+    /** The scope is a latch, as mobile targeting is: tap to aim, tap to stop. */
+    private void setAiming(boolean on) {
+        if (aiming == on)
+            return;
+        aiming = on;
+        nativePadButton(PAD_RIGHT_SHOULDER, on);
+        if (!on) {
             for (Control c : controls) {
-                if (c.pressed && !c.visible(vehicle, frontend, conversation)) {
+                if (c.fireOnly && c.pressed) {
                     release(c);
                     c.pointerId = -1;
                 }
             }
-            inVehicle = vehicle;
-            invalidate();
         }
-        if (menu != frontend) {
-            releaseAll();
-            frontend = menu;
-            invalidate();
-        }
-        if (map != mapScreen) {
-            mapScreen = map;
-            invalidate();
-        }
-        if (talk != conversation) {
-            conversation = talk;
-            invalidate();
-        }
+        if (aimControl != null)
+            aimControl.pressed = on;
+        invalidate();
     }
 
     // ---- touch -----------------------------------------------------------
@@ -880,7 +974,7 @@ public class TouchControlsView extends View implements Runnable {
         Control hit = null;
         float best = Float.MAX_VALUE;
         for (Control c : controls) {
-            if (!c.visible(inVehicle, frontend, conversation))
+            if (!c.visible(inVehicle, frontend, conversation, inGame, nearVehicle, armedGun, aiming))
                 continue;
             float distance = hitDistance(c, x, y);
             if (distance <= 1.15f && distance < best) {
@@ -896,10 +990,10 @@ public class TouchControlsView extends View implements Runnable {
 
         // the left part of the screen is the movement stick: it appears where the thumb lands,
         // so it can be kept off the radar at the bottom left
-        if (x < getWidth() * 0.45f) {
+        if ((inGame || frontend) && x < getWidth() * 0.45f) {
             // a short tap that does not move may be the radar tap (Start/pause, as on
             // mobile); a drag is the stick and cancels it in pointerMove
-            if (!frontend) {
+            if (inGame && !frontend) {
                 tapPointer = id;
                 tapDownX = x;
                 tapDownY = y;
@@ -925,7 +1019,7 @@ public class TouchControlsView extends View implements Runnable {
 
         // everything else in the right part of the screen is the camera: drag anywhere,
         // as on mobile San Andreas, and nothing is drawn under the thumb
-        if (!frontend && lookPointer == -1) {
+        if (inGame && !frontend && lookPointer == -1) {
             lookPointer = id;
             beginLook(x, y);
         }
@@ -975,7 +1069,7 @@ public class TouchControlsView extends View implements Runnable {
             float y = event.getY(index);
             if (event.getEventTime() - tapDownTime < 350 &&
                 Math.hypot(x - tapDownX, y - tapDownY) <= tapSlop() &&
-                !frontend && onRadar(x, y))
+                inGame && !frontend && onRadar(x, y))
                 tapStart();
         }
         if (id == stickPointer)
@@ -1035,7 +1129,28 @@ public class TouchControlsView extends View implements Runnable {
     }
 
     private boolean press(Control c) {
+        if (c == aimControl && !frontend) {
+            setAiming(!aiming);
+            return true;
+        }
         c.pressed = true;
+        // jump is a double-tap of the run button, as the user asked: the
+        // second press inside 400 ms pulses Triangle while sprint continues
+        if (c == sprintControl && inGame && !inVehicle && !frontend) {
+            long now = SystemClock.uptimeMillis();
+            if (lastSprintPress != 0 && now - lastSprintPress <= 400) {
+                lastSprintPress = 0;
+                nativePadButton(PAD_Y, true);
+                postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        nativePadButton(PAD_Y, false);
+                    }
+                }, 130);
+            } else {
+                lastSprintPress = now;
+            }
+        }
         if (c.opensCheats) {
             showCheats();
         } else if (c.alwaysKey) {
@@ -1056,6 +1171,8 @@ public class TouchControlsView extends View implements Runnable {
     }
 
     private void release(Control c) {
+        if (c == aimControl && aiming)
+            return; // latched: only a second tap (or context loss) ends aim
         if (!c.pressed)
             return;
         if (c.opensCheats) {
@@ -1224,6 +1341,8 @@ public class TouchControlsView extends View implements Runnable {
 
     /** Releases everything: called when the game pauses, loses focus, or opens a menu. */
     public void releaseAll() {
+        if (aiming)
+            setAiming(false);
         for (Control c : controls) {
             if (c.pointerId != -1 || c.pressed) {
                 release(c);

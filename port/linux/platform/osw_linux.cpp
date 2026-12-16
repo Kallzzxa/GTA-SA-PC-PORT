@@ -64,6 +64,11 @@
 #include "Control/conversations.h"
 #include "Control/script.h"
 #include "Control/replay.h"
+#include "Core/Pools.h"
+#include "Peds/PlayerPed.h"
+#include "Weapons/Weapon.h"
+#include "Animation/CutsceneMgr.h"
+#include "Task/TaskCarUtils.h"
 #include "Audio/AudioEngine.h"
 #include "Audio/PC/GameAudioEvents.h"
 #include "Renderer/PostEffects.h"
@@ -1715,6 +1720,35 @@ static bool PortConversationPrompt()
     return false;
 }
 
+// Whether an enterable vehicle is close enough for the mobile enter-car widget:
+// the game's own enter search (CPlayerInfo::FindClosestCarSectorList) accepts a
+// vehicle centre within 10 m with a reachable nearest door; the widget uses the
+// door itself, within 3.2 m, so it only appears beside a car (not across an alley
+// from a bicycle), matching mobile's contextual WIDGET_ENTER_CAR.
+static bool PortNearEnterableVehicle(CPlayerPed *ped)
+{
+    if (!ped || FindPlayerVehicle(0))
+        return false;
+    CVehiclePool &pool = CPools::GetVehiclePool();
+    for (Int32 i = pool.GetSize() - 1; i >= 0; i--) {
+        CVehicle *vehicle = pool.GetSlot(i);
+        if (!vehicle || !vehicle->CanBeDriven() || vehicle->GetStatus() == STATUS_WRECKED)
+            continue;
+        CVector diff = vehicle->GetPosition() - ped->GetPosition();
+        if (diff.x * diff.x + diff.y * diff.y > 64.0f || fabsf(diff.z) > 2.5f)
+            continue;
+        int door = 0;
+        CVector doorPos;
+        if (!CCarEnterExit::GetNearestCarDoor(*ped, *vehicle, doorPos, door))
+            continue;
+        CVector doorDiff = doorPos - ped->GetPosition();
+        doorDiff.z = 0.0f;
+        if (doorDiff.Magnitude() <= 3.2f)
+            return true;
+    }
+    return false;
+}
+
 // The minimap's tap, as mobile San Andreas has: a touch on the radar sets the
 // waypoint, and a second one clears it. The UI thread only records the point
 // (PortRadarTap, main.c's JNI); the game thread places the blip in PortRadarTick,
@@ -2215,6 +2249,7 @@ int main(int argc, char **argv)
                 }
                 static int padState = -1;
                 int now = 0;
+                CPlayerPed *playerPed = gGameState == GS_PLAYING_GAME ? FindPlayerPed(0) : NULL;
                 if (gGameState == GS_PLAYING_GAME && FindPlayerVehicle(0))
                     now |= 1;
                 if (gGameState == GS_FRONTEND || FrontEndMenuManager.m_field5c)
@@ -2225,6 +2260,24 @@ int main(int argc, char **argv)
                 // a conversation is waiting for D-pad right (yes) or left (no)
                 if (gGameState == GS_PLAYING_GAME && PortConversationPrompt())
                     now |= 8;
+                // spawned and controllable: gameplay widgets exist only here, never
+                // over loading, menus, or a cutscene (the intro caption included)
+                bool inGame = gGameState == GS_PLAYING_GAME && playerPed &&
+                              !FrontEndMenuManager.m_field5c && !CLoadingScreen::IsActive() &&
+                              !CCutsceneMgr::IsCutsceneRunning() &&
+                              !CCutsceneMgr::IsCutsceneProcessing();
+                if (inGame)
+                    now |= 16;
+                // beside an enterable vehicle: the enter-car widget's context
+                if (inGame && PortNearEnterableVehicle(playerPed))
+                    now |= 32;
+                // a gun in hand: the scope/targeting widget replaces the fist, and
+                // the fire widget exists only while aiming (mobile targeting)
+                if (inGame && playerPed->GetWeapon()) {
+                    eWeaponType weapon = playerPed->GetWeapon()->GetWeaponType();
+                    if (weapon >= WEAPONTYPE_PISTOL && weapon <= WEAPONTYPE_MINIGUN)
+                        now |= 64;
+                }
                 if (now != padState) {
                     padState = now;
                     SDL_AndroidSendMessage(0x8001, now);
